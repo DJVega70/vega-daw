@@ -132,6 +132,15 @@ First run: **Options > Audio / MIDI settings** (pick ASIO / WASAPI on Windows, C
 - **Transport**: return to zero, back / forward a bar, go to end, stop, play, record, loop.
 - **Mix / Edit, Transport, Clips, Plug-ins, Session, + Audio / + Inst / + Bus**.
 
+**Layout** (like the Pro Tools Edit window)
+- A tab bar with **Edit** / **Mix** on the left, the window title in the middle, and **Transport** / **Lists** on the right.
+- The **Tracks** list on the left: untick a track to hide it in the Edit and Mix windows. Under it, the **Groups** list.
+- Five rulers: Bars|Beats, Min:Secs, Tempo, Meter and Markers.
+- Track headers: the name with **R I S M**, then the **view** (waveform, or the volume / pan automation lane) and **automation mode**, then **input** and **output**.
+- A status line at the bottom with the edit mode, tool, grid and the shortcuts.
+
+**Groups**: select a track and press **+** in the Groups list to make a group. Right-click a group to add or remove the selected track, rename it, turn it off or delete it. Tracks in an active group share solo, mute and fader moves. The group letters show on each mix strip.
+
 **Working in the Edit window**
 - Drag with the Selector to make a **time selection** across tracks. Loop plays it, and **Delete** clears what's inside it.
 - Stop returns the playhead to where playback started.

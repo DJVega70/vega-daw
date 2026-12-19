@@ -1,5 +1,5 @@
 #pragma once
-#include "ProTheme.h"
+#include "ProLists.h"
 
 /** Timeline: ruler, track headers and clip lanes */
 class ArrangeView : public juce::Component, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget, private juce::Timer, private juce::ValueTree::Listener, private juce::ScrollBar::Listener
@@ -28,6 +28,7 @@ public:
     void clearSelectionContents();                     // Pro Tools: Delete with a time selection
     std::function<void (te::Clip&)> onSpotClip;        // Spot mode: ask for an exact start
     static constexpr int headerW = 236, rulerH = 30;
+    int rulerHeight() const { return protheme::active() ? 80 : rulerH; }   // the Pro Tools theme has five ruler rows
     class Lanes; class Ruler; class TrackHeader;
 private:
     void timerCallback() override;

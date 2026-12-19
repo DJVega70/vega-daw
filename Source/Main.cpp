@@ -188,6 +188,20 @@ public:
         divider.onDrag = [this] (int dy) { pianoH = juce::jlimit (160, getHeight() - 240, pianoH - dy); resized(); };
         // ---- Pro Tools 3D theme components (hidden until the theme is chosen)
         addChildComponent (proBar); addChildComponent (clipList); addChildComponent (proMixer); addChildComponent (proTw);
+        addChildComponent (sideLists); addChildComponent (statusBar);
+        for (auto* b : { &editTab, &mixTab, &tpTab, &listsTab }) { b->fontH = 11.5f; addChildComponent (b); }
+        editTab.isOn = [this] { return ! mixerShown(); };
+        mixTab.isOn = [this] { return mixerShown(); };
+        tpTab.isOn = [this] { return proTw.isVisible(); };
+        listsTab.isOn = [this] { return clipsShown; };
+        editTab.onClick = [this] { showMixer (false); };
+        mixTab.onClick = [this] { showMixer (true); };
+        tpTab.onClick = [this] { setTransportWindowShown (! proTw.isVisible()); };
+        listsTab.onClick = [this] { clipsShown = ! clipsShown; resized(); };
+        editTab.setTooltip ("Edit window (=)"); mixTab.setTooltip ("Mix window (=)");
+        tpTab.setTooltip ("Floating Transport window"); listsTab.setTooltip ("Track, group and clip lists");
+        sideLists.onTracksShownChanged = [this] { arrange.rebuildHeaders(); arrange.resized(); arrange.repaint(); if (proMixer.isVisible()) proMixer.rebuild(); };
+        statusBar.sessionName = [this] { return (session.getProjectFile() == juce::File() ? juce::String ("Untitled") : session.getProjectFile().getFileNameWithoutExtension()); };
         proBar.onZoom = [this] (double f) { arrange.zoomBy (f); };
         proBar.onSetZoom = [this] (double ppb) { arrange.setZoom (ppb); };
         proBar.onToggleMix = [this] { showMixer (! mixerShown()); };
@@ -230,13 +244,11 @@ public:
         g.fillAll (VegaColours::background);
         auto top = getLocalBounds().removeFromTop (34).toFloat();
         if (proOn)
-        {
-            protheme::band (g, top, true);
-            g.setColour (protheme::col::ink); g.setFont (VegaFonts::ui (14.0f, true));
-            g.drawText ("Vega Productions", top.withTrimmedLeft (12).toNearestInt(), juce::Justification::centredLeft);
-            g.setColour (protheme::col::dim); g.setFont (VegaFonts::ui (10.0f, true));
-            g.drawText (juce::String (mixerShown() ? "Mix" : "Edit") + ":  " + (session.getProjectFile() == juce::File() ? juce::String ("Untitled") : session.getProjectFile().getFileNameWithoutExtension()),
-                        top.withTrimmedLeft (620).toNearestInt(), juce::Justification::centredLeft);
+        {   // window tab bar: Edit / Mix tabs, menus, the window title in the middle, Transport / Lists on the right
+            protheme::band (g, top.withHeight (30), true);
+            g.setColour (juce::Colour (0xffcfcfcf)); g.setFont (VegaFonts::ui (13.0f, true));
+            g.drawText (juce::String (mixerShown() ? "Mix" : "Edit") + ": " + (session.getProjectFile() == juce::File() ? juce::String ("Untitled") : session.getProjectFile().getFileNameWithoutExtension()),
+                        top.withHeight (30).toNearestInt(), juce::Justification::centred);
             return;
         }
         g.setColour (juce::Colour (0xff222222)); g.fillRect (top);
@@ -249,15 +261,28 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
-        auto top = r.removeFromTop (34);
-        menuBar.setBounds (top.withTrimmedLeft (proOn ? 160 : 240).withWidth (360).reduced (0, 5));
-        if (proOn) proBar.setBounds (r.removeFromTop (66)); else transport.setBounds (r.removeFromTop (52));
+        auto top = r.removeFromTop (proOn ? 30 : 34);
+        if (proOn)
+        {
+            editTab.setBounds (6, 4, 56, 24); mixTab.setBounds (64, 4, 56, 24);
+            listsTab.setBounds (getWidth() - 70, 4, 64, 24); tpTab.setBounds (getWidth() - 158, 4, 84, 24);
+            menuBar.setBounds (top.withTrimmedLeft (128).withWidth (330).reduced (0, 4));
+            proBar.setBounds (r.removeFromTop (66));
+            statusBar.setBounds (r.removeFromBottom (22));
+        }
+        else
+        {
+            menuBar.setBounds (top.withTrimmedLeft (240).withWidth (360).reduced (0, 5));
+            transport.setBounds (r.removeFromTop (52));
+        }
         if (! pianoFloat && pianoRoll.isVisible())
         {
             pianoRoll.setBounds (r.removeFromBottom (pianoH));
             divider.setBounds (r.removeFromBottom (6));
         }
         if (browser.isVisible()) browser.setBounds (r.removeFromLeft (browserW));
+        sideLists.setVisible (proOn && clipsShown && ! browser.isVisible());
+        if (sideLists.isVisible()) sideLists.setBounds (r.removeFromLeft (190));
         clipList.setVisible (proOn && clipsShown && arrange.isVisible());
         if (clipList.isVisible()) clipList.setBounds (r.removeFromRight (210));
         arrange.setBounds (r); launcher.setBounds (r); if (! mixerFloat) mixer.setBounds (r);
@@ -356,7 +381,7 @@ public:
             if (proOn)
             {
                 m.addItem (62, "Show Transport window", true, proTw.isVisible());
-                m.addItem (63, "Show clip list", true, clipsShown);
+                m.addItem (63, "Show track, group and clip lists", true, clipsShown);
             }
             m.addItem (39, "Routing matrix...");
             m.addSeparator();
@@ -484,6 +509,7 @@ private:
     void timerCallback() override
     {
         updateTitle();
+        if (proOn) for (auto* b : { &editTab, &mixTab, &tpTab, &listsTab }) b->repaint();
         if (++autosaveTicks >= 2 * 120) { autosaveTicks = 0; autosave(); }      // every 2 minutes
         // a keyboard / controller plugged in (or out) while running: enable its keys and point them at the selected instrument
         juce::StringArray names;
@@ -554,7 +580,9 @@ private:
         else proBar.syncGrid();
         auto& laf = pro ? (juce::LookAndFeel&) plnf : (juce::LookAndFeel&) lnf;
         setLookAndFeel (&laf); juce::LookAndFeel::setDefaultLookAndFeel (&laf);
-        transport.setVisible (! pro); proBar.setVisible (pro);
+        transport.setVisible (! pro); proBar.setVisible (pro); statusBar.setVisible (pro);
+        for (auto* b : { &editTab, &mixTab, &tpTab, &listsTab }) b->setVisible (pro);
+        if (pro && browser.isVisible()) showBrowser (false);         // the Tracks / Groups lists take the left side (B brings the browser back)
         proTw.setVisible (pro && proTwShown);
         if (! mixerFloat)
         {
@@ -1183,7 +1211,7 @@ private:
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems, [this] (const juce::FileChooser& fc)
         {
             juce::StringArray paths; for (auto& f : fc.getResults()) paths.add (f.getFullPathName());
-            if (! paths.isEmpty()) arrange.filesDropped (paths, ArrangeView::headerW + 2, ArrangeView::rulerH + arrange.totalTracksHeight() + 10);
+            if (! paths.isEmpty()) arrange.filesDropped (paths, ArrangeView::headerW + 2, arrange.rulerHeight() + arrange.totalTracksHeight() + 10);
         });
     }
     void showAudioSettings()
@@ -1227,6 +1255,8 @@ private:
     // ---- Pro Tools 3D theme
     ProLookAndFeel plnf;
     ProToolbar proBar { vs }; ProTransportWindow proTw { vs }; ProClipList clipList { vs }; ProMixer proMixer { vs };
+    ProSideLists sideLists { vs }; ProStatusBar statusBar { vs };
+    ProButton editTab { "Edit" }, mixTab { "Mix" }, tpTab { "Transport" }, listsTab { "Lists" };
     bool proOn = false, clipsShown = true, proTwShown = true;
     juce::Rectangle<int> proTwPos;
     int browserW = 250;

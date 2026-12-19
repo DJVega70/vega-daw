@@ -1,5 +1,5 @@
 #pragma once
-#include "ProToolbar.h"
+#include "ProLists.h"
 
 // =====================================================================
 //  Pro Tools style Mix window: channel strips with inserts A-E, sends A-E,
@@ -95,7 +95,7 @@ public:
     void rebuild()
     {
         strips.clear();
-        for (auto* t : vs.session.getTracks (true)) if (! vs.session.isHiddenByFolder (*t)) strips.add (new Strip (*this, t));
+        for (auto* t : vs.session.getTracks (true)) if (shown (*t)) strips.add (new Strip (*this, t));
         strips.add (new Strip (*this, nullptr));
         for (auto* s : strips) content.addAndMakeVisible (s);
         resized();
@@ -120,7 +120,7 @@ private:
     class Strip : public juce::Component
     {
     public:
-        static constexpr int W = 100, minH = 640;
+        static constexpr int W = 100, minH = 660;
         Strip (ProMixer& o, te::AudioTrack* t) : owner (o), vs (o.vs), track (t)
         {
             for (int i = 0; i < 5; ++i)
@@ -141,8 +141,8 @@ private:
                 addAndMakeVisible (input); addAndMakeVisible (output);
                 rec.onClick = [this] { dawui::toggleArm (*track); };
                 mon.onClick = [this] { toggleMonitor(); };
-                solo.onClick = [this] { track->setSolo (! track->isSolo (false)); };
-                mute.onClick = [this] { track->setMute (! track->isMuted (false)); };
+                solo.onClick = [this] { progroups::setSolo (*track, ! track->isSolo (false)); };
+                mute.onClick = [this] { progroups::setMute (*track, ! track->isMuted (false)); };
                 rec.setTooltip ("Record enable"); mon.setTooltip ("Input monitoring"); solo.setTooltip ("Solo"); mute.setTooltip ("Mute");
                 for (auto* b : { &rec, &mon, &solo, &mute }) { b->fontH = 10.5f; addAndMakeVisible (b); }
                 const bool bus = DawSession::kindOf (*track) == DawSession::TrackKind::bus;
@@ -172,9 +172,29 @@ private:
             };
             autoBox.setTooltip ("Automation mode: read plays it back, write records your moves while playing (applies to the whole session)");
             addAndMakeVisible (autoBox);
-            fader.onValueChange = [this] { if (auto vp = volume()) vp->setVolumeDb (promix::dbFromNorm ((float) fader.getValue())); repaint (readouts); };
-            fader.onDragStart = [this] { if (track != nullptr) vs.selectTrack (track.get()); if (auto vp = volume()) dawui::gesture (vp->volParam.get(), true); };
-            fader.onDragEnd = [this] { if (auto vp = volume()) dawui::gesture (vp->volParam.get(), false); };
+            fader.onValueChange = [this]
+            {
+                auto vp = volume();
+                if (vp == nullptr) return;
+                const float db = promix::dbFromNorm ((float) fader.getValue());
+                vp->setVolumeDb (db);
+                // grouped tracks follow by the same amount
+                if (track != nullptr && (fader.isMouseButtonDown() || groupStart.empty()))
+                {
+                    if (groupStart.empty()) groupStartDb = db;
+                    for (auto& [t, startDb] : groupStart)
+                        if (t != nullptr) if (auto ovp = t->getVolumePlugin(); ovp != nullptr && startDb > -89.0f) ovp->setVolumeDb (juce::jlimit (-90.0f, promix::topDb, startDb + (db - groupStartDb)));
+                }
+                repaint (readouts);
+            };
+            fader.onDragStart = [this]
+            {
+                if (track != nullptr) vs.selectTrack (track.get());
+                if (auto vp = volume()) { dawui::gesture (vp->volParam.get(), true); groupStartDb = vp->getVolumeDb(); }
+                groupStart.clear();
+                if (track != nullptr) for (auto* o : progroups::linked (vs.edit(), *track)) if (auto ovp = o->getVolumePlugin()) groupStart.push_back ({ te::AudioTrack::Ptr (o), ovp->getVolumeDb() });
+            };
+            fader.onDragEnd = [this] { if (auto vp = volume()) dawui::gesture (vp->volParam.get(), false); groupStart.clear(); };
             fader.setTooltip ("Volume (double-click for 0 dB)");
             addAndMakeVisible (fader); addAndMakeVisible (scale); addAndMakeVisible (meter);
             rebuildSlots();
@@ -258,6 +278,8 @@ private:
             autoBox.setSelectedItemIndex (a.isWritingAutomation() ? 1 : a.isReadingAutomation() ? 0 : 2, juce::dontSendNotification);
             if (track != nullptr)
             {
+                const auto gt = progroups::lettersFor (vs.edit(), *track);
+                if (gt != groupText) { groupText = gt; repaint (groupBox); }
                 rec.setToggleState (dawui::isArmed (*track), juce::dontSendNotification);
                 mon.setToggleState (monitoring(), juce::dontSendNotification);
                 solo.setToggleState (track->isSolo (false), juce::dontSendNotification);
@@ -303,6 +325,14 @@ private:
             if (wasSel) { g.setColour (protheme::col::blue.withAlpha (0.08f)); g.fillRect (r.withTrimmedTop (6)); }
             g.setFont (protheme::ui (9.5f, true)); g.setColour (protheme::col::dim);
             for (auto& [rect, text] : titles) g.drawText (text, rect, juce::Justification::bottomLeft);
+            // group
+            if (! isMaster())
+            {
+                g.setFont (protheme::ui (9.5f, true)); g.setColour (protheme::col::dim);
+                g.drawText ("Group", groupBox.withWidth (40), juce::Justification::centredLeft);
+                auto gb = groupBox.withTrimmedLeft (groupBox.getWidth() - 34).toFloat();
+                protheme::lcd (g, gb); protheme::lcdText (g, groupText, gb, 10.5f, juce::Justification::centred);
+            }
             // pan readout
             if (track != nullptr) { protheme::lcd (g, panText.toFloat()); protheme::lcdText (g, protheme::panText ((float) pan.getValue()), panText.toFloat(), 10.5f, juce::Justification::centred); }
             // volume / peak readouts
@@ -338,7 +368,8 @@ private:
             output.setBounds (pad, y, iw, 18); y += 20;
             if (isMaster()) { input.setVisible (false); output.setVisible (false); }
             title ("Automation");
-            autoBox.setBounds (pad, y, iw, 18); y += 24;
+            autoBox.setBounds (pad, y, iw, 18); y += 22;
+            groupBox = { pad, y, iw, 16 }; y += 20;
             pan.setBounds (pad, y, 38, 38); panText = { pad + 42, y + 10, iw - 42, 18 };
             pan.setVisible (! isMaster()); y += 42;
             const int bw = (iw - 6) / 4;
@@ -506,16 +537,19 @@ private:
         te::LevelMeasurer::Client client; te::LevelMeasurer* measurer = nullptr; te::EditPlaybackContext* masterCtx = nullptr;
         juce::String layoutSig;
         float shownPeak = -100.0f; bool wasSel = false, implicitMute = false, wasImplicit = false;
+        std::vector<std::pair<te::AudioTrack::Ptr, float>> groupStart; float groupStartDb = 0.0f;
+        juce::Rectangle<int> groupBox; juce::String groupText;
     };
 
     void timerCallback() override
     {
         if (! isVisible()) return;
         juce::String layout;
-        for (auto* t : vs.session.getTracks (true)) if (! vs.session.isHiddenByFolder (*t)) layout << t->itemID.toString() << ",";
+        for (auto* t : vs.session.getTracks (true)) if (shown (*t)) layout << t->itemID.toString() << ",";
         if (layout != lastLayout || strips.isEmpty()) { lastLayout = layout; rebuild(); }
         for (auto* s : strips) s->refresh();
     }
+    bool shown (te::AudioTrack& t) { return ! vs.session.isHiddenByFolder (t) && ! (bool) t.state.getProperty ("vegaHidden", false); }
     ViewState& vs;
     juce::Viewport viewport; juce::Component content;
     juce::OwnedArray<Strip> strips;

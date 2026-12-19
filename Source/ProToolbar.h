@@ -337,15 +337,8 @@ public:
         x += 134; sep();
         const int bw = 30, bh = 28, by = (h - bh) / 2;
         for (auto* b : { &rtzB, &rwB, &ffB, &endB, &stopB, &playB, &recB, &loopB }) { b->setBounds (x, by, bw, bh); x += bw + 2; }
-        // window buttons, right aligned (two rows)
-        int rx = getWidth() - 8;
-        auto place = [&] (ProButton& b, int w, int row) { b.setBounds (rx - w, row == 0 ? 7 : h / 2 + 2, w, h / 2 - 9); };
-        place (mixB, 70, 0); place (tpB, 70, 1); rx -= 74;
-        place (clipsB, 56, 0); place (plugB, 56, 1); rx -= 60;
-        place (sessB, 62, 0); place (busB, 62, 1); rx -= 66;
-        place (audB, 62, 0); place (instB, 62, 1); rx -= 66;
-        const bool fits = rx > x + 6;
-        for (auto* b : { &sessB, &busB, &audB, &instB }) b->setVisible (fits);
+        // the window buttons live in the tab bar above (Edit / Mix, Transport, Lists); new tracks are in the Track menu
+        for (auto* b : { &mixB, &tpB, &clipsB, &plugB, &sessB, &audB, &instB, &busB }) b->setVisible (false);
     }
     void mouseUp (const juce::MouseEvent& e) override
     {

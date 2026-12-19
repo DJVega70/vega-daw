@@ -31,8 +31,43 @@ public:
                     in->getInputDevice().setMonitorMode (on ? te::InputDevice::MonitorMode::on : te::InputDevice::MonitorMode::automatic);
             refresh();
         };
-        mute.onClick = [this] { track->setMute (! track->isMuted (false)); refresh(); };
-        solo.onClick = [this] { track->setSolo (! track->isSolo (false)); refresh(); };
+        mute.onClick = [this] { if (protheme::active()) progroups::setMute (*track, ! track->isMuted (false)); else track->setMute (! track->isMuted (false)); refresh(); };
+        solo.onClick = [this] { if (protheme::active()) progroups::setSolo (*track, ! track->isSolo (false)); else track->setSolo (! track->isSolo (false)); refresh(); };
+        // Pro Tools theme: view, automation, input and output selectors
+        viewBox.addItemList ({ "waveform", "volume", "pan" }, 1);
+        viewBox.setTooltip ("Track view: waveform, or the volume / pan automation lane");
+        viewBox.onChange = [this]
+        {
+            const int i = viewBox.getSelectedItemIndex();
+            if (i <= 0) track->state.setProperty ("vegaAutoShown", false, nullptr);
+            else if (auto vp = track->getVolumePlugin())
+            {
+                track->state.setProperty ("vegaAutoParam", dawui::paramKey (i == 1 ? *vp->volParam : *vp->panParam), nullptr);
+                track->state.setProperty ("vegaAutoShown", true, nullptr);
+            }
+            owner.resized(); owner.repaint();
+        };
+        autoBox.addItemList ({ "read", "write", "off" }, 1);
+        autoBox.setTooltip ("Automation mode: read plays it back, write records your moves while playing (whole session)");
+        autoBox.onChange = [this]
+        {
+            auto& a = track->edit.getAutomationRecordManager();
+            const int i = autoBox.getSelectedItemIndex();
+            a.setReadingAutomation (i != 2); a.setWritingAutomation (i == 1);
+        };
+        inBox.setTooltip ("Input"); outBox.setTooltip ("Output");
+        inBox.onChange = [this]
+        {
+            const int i = inBox.getSelectedItemIndex() - 1;
+            auto* um = &track->edit.getUndoManager();
+            for (auto* in : track->edit.getAllInputDevices())
+                if (te::isOnTargetTrack (*in, *track, 0)) [[maybe_unused]] auto r = in->removeTarget (track->itemID, um);
+            if (juce::isPositiveAndBelow (i, (int) inList.size()))
+                [[maybe_unused]] auto r = inList[(size_t) i]->setTarget (track->itemID, inList[(size_t) i]->getInputDevice().getDeviceType() == te::InputDevice::waveDevice, um, 0);
+            inSig.clear();
+        };
+        outBox.onChange = [this] { const int i = outBox.getSelectedItemIndex(); owner.vs.session.routeToBus (*track, i <= 0 ? nullptr : outList[i - 1]); inSig.clear(); };
+        for (auto* c : { &viewBox, &autoBox, &inBox, &outBox }) addChildComponent (c);
         arm.onClick = [this] { toggleArm(); };
         input.onClick = [this] { inputMenu(); };
         const bool bus = DawSession::kindOf (t) == DawSession::TrackKind::bus;
@@ -89,6 +124,15 @@ public:
         {
             const bool pro = protheme::active(), bus = DawSession::kindOf (*track) == DawSession::TrackKind::bus;
             if (monBtn.isVisible() != (pro && ! bus)) { monBtn.setVisible (pro && ! bus); resized(); }
+            if (viewBox.isVisible() != pro)
+            {   // swap the Vega header controls for the Pro Tools ones
+                for (auto* c : { (juce::Component*) &viewBox, (juce::Component*) &autoBox, (juce::Component*) &outBox }) c->setVisible (pro);
+                inBox.setVisible (pro && ! bus);
+                fxBtn.setVisible (! pro); autoBtn.setVisible (! pro); input.setVisible (! pro && ! bus);
+                instBtn.setVisible (! pro && DawSession::kindOf (*track) == DawSession::TrackKind::midi);
+                resized();
+            }
+            if (pro) refreshProBoxes();
             monBtn.setToggleState (monitoring(), juce::dontSendNotification);
             solo.setColour (juce::TextButton::buttonOnColourId, pro ? protheme::col::solo : juce::Colour (0xff48e1e8));
             mute.setColour (juce::TextButton::buttonOnColourId, pro ? protheme::col::mute : juce::Colour (0xffe0a030));
@@ -109,6 +153,44 @@ public:
         takesBtn.setToggleState (owner.takesHeight (*track) > 0, juce::dontSendNotification);
         foldBtn.setButtonText (DawSession::isCollapsed (*track) ? juce::String::fromUTF8 ("\xe2\x96\xb8") : juce::String::fromUTF8 ("\xe2\x96\xbe"));
         repaint();
+    }
+    void refreshProBoxes()
+    {
+        // view
+        int view = 0;
+        if (owner.laneHeight (*track) > 0)
+            if (auto vp = track->getVolumePlugin())
+            {
+                const auto key = track->state.getProperty ("vegaAutoParam").toString();
+                view = key == dawui::paramKey (*vp->panParam) ? 2 : 1;
+            }
+        viewBox.setSelectedItemIndex (view, juce::dontSendNotification);
+        auto& a = track->edit.getAutomationRecordManager();
+        autoBox.setSelectedItemIndex (a.isWritingAutomation() ? 1 : a.isReadingAutomation() ? 0 : 2, juce::dontSendNotification);
+        // inputs / outputs: rebuild the lists only when something changed
+        juce::String sig;
+        for (auto* in : track->edit.getAllInputDevices()) sig << in->getInputDevice().getName() << (int) te::isOnTargetTrack (*in, *track, 0) << ",";
+        for (auto* b : owner.vs.session.getBuses()) sig << b->getName() << ",";
+        if (auto* o = owner.vs.session.getOutputBus (*track)) sig << ">" << o->getName();
+        if (sig == inSig) return;
+        inSig = sig;
+        inList.clear(); inBox.clear (juce::dontSendNotification);
+        inBox.addItem ("No input", 1);
+        int cur = 0;
+        for (auto* in : track->edit.getAllInputDevices())
+        {
+            const auto type = in->getInputDevice().getDeviceType();
+            if (type != te::InputDevice::waveDevice && type != te::InputDevice::physicalMidiDevice) continue;
+            inList.push_back (in);
+            inBox.addItem (in->getInputDevice().getName(), (int) inList.size() + 1);
+            if (cur == 0 && te::isOnTargetTrack (*in, *track, 0)) cur = (int) inList.size();
+        }
+        inBox.setSelectedItemIndex (cur, juce::dontSendNotification);
+        outList.clear(); outBox.clear (juce::dontSendNotification);
+        outBox.addItem ("Out 1-2", 1);
+        for (auto* b : owner.vs.session.getBuses()) if (b != track.get()) { outList.add (b); outBox.addItem (b->getName(), outList.size() + 1); }
+        auto* o = owner.vs.session.getOutputBus (*track);
+        outBox.setSelectedItemIndex (o == nullptr ? 0 : outList.indexOf (o) + 1, juce::dontSendNotification);
     }
     void paint (juce::Graphics& g) override
     {
@@ -155,7 +237,7 @@ public:
             g.drawText (juce::String::fromUTF8 ("\xe2\x9d\x84 FROZEN"), getWidth() - 70, 26, 62, 12, juce::Justification::right);
             g.setColour (VegaColours::textDim); g.setFont (VegaFonts::ui (9.5f, true));
         }
-        g.drawText (sub, 12, 26, getWidth() - 20, 12, juce::Justification::left);
+        if (! protheme::active()) g.drawText (sub, 12, 26, getWidth() - 20, 12, juce::Justification::left);
         if (const int tk = owner.takesHeight (*track); tk > 0)
         {
             const int ch = owner.clipHeight (*track);
@@ -177,6 +259,25 @@ public:
     }
     void resized() override
     {
+        if (protheme::active())
+        {   // name plate + R I S M, then view / automation, then input / output
+            auto top = juce::Rectangle<int> (10, 4, getWidth() - 18, 20);
+            for (auto* b : { &mute, &solo, &monBtn, &arm }) { if (! b->isVisible()) continue; b->setBounds (top.removeFromRight (20)); top.removeFromRight (2); }
+            top.removeFromRight (2);
+            if (takesBtn.isVisible()) { takesBtn.setBounds (top.removeFromRight (26)); top.removeFromRight (2); }
+            if (foldBtn.isVisible()) { foldBtn.setBounds (top.removeFromLeft (18)); top.removeFromLeft (2); }
+            if (owner.vs.session.folderOf (*track) != nullptr) top.removeFromLeft (6);
+            name.setBounds (top.reduced (2, 0));
+            auto r2 = juce::Rectangle<int> (10, 28, getWidth() - 18, 18);
+            viewBox.setBounds (r2.removeFromLeft (r2.getWidth() / 2 - 1)); r2.removeFromLeft (2); autoBox.setBounds (r2);
+            auto r3 = juce::Rectangle<int> (10, 49, getWidth() - 18, 18);
+            if (inBox.isVisible()) { inBox.setBounds (r3.removeFromLeft (r3.getWidth() / 2 - 1)); r3.removeFromLeft (2); outBox.setBounds (r3); }
+            else outBox.setBounds (r3.removeFromRight (r3.getWidth() / 2 - 1));
+            vol.setVisible (false); input.setVisible (false);
+            laneParamBox.setVisible (false);
+            autoBtn.setToggleState (owner.laneHeight (*track) > 0, juce::dontSendNotification);
+            return;
+        }
         auto top = juce::Rectangle<int> (8, 4, getWidth() - 16, 22);
         fxBtn.setBounds (top.removeFromRight (38).reduced (0, 1)); top.removeFromRight (3);
         autoBtn.setBounds (top.removeFromRight (24).reduced (0, 1)); top.removeFromRight (3);
@@ -215,7 +316,7 @@ public:
             owner.resized(); return;
         }
         auto p = owner.getLocalPoint (nullptr, e.getScreenPosition());
-        if (auto* target = owner.trackAtY (p.y - rulerH))
+        if (auto* target = owner.trackAtY (p.y - owner.rulerHeight()))
             if (target != track)
             {
                 auto tracks = owner.vs.session.getTracks();
@@ -386,6 +487,7 @@ private:
         });
     }
     ArrangeView& owner;
+    juce::ComboBox viewBox, autoBox, inBox, outBox; std::vector<te::InputDeviceInstance*> inList; juce::Array<te::AudioTrack*> outList; juce::String inSig;
     juce::Label name; juce::TextButton mute, solo, arm, input, monBtn, instBtn, fxBtn, autoBtn, foldBtn, takesBtn; juce::Slider vol;
     juce::ComboBox laneParamBox; juce::Array<te::AutomatableParameter*> laneParams;
     void refreshLaneParams()
@@ -1389,18 +1491,92 @@ class ArrangeView::Ruler : public juce::Component
 {
 public:
     explicit Ruler (ArrangeView& o) : owner (o), vs (o.vs) {}
+    /** Pro Tools rulers: Bars|Beats, Min:Secs, Tempo, Meter, Markers */
+    void proPaint (juce::Graphics& g)
+    {
+        constexpr float RH = 16.0f;
+        const int w = getWidth();
+        for (int r = 0; r < 5; ++r)
+        {
+            auto row = juce::Rectangle<float> (0, r * RH, (float) w, RH);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff323232), 0, row.getY(), juce::Colour (0xff262626), 0, row.getBottom(), false));
+            g.fillRect (row);
+            g.setColour (juce::Colours::white.withAlpha (0.06f)); g.fillRect (row.withHeight (1.0f));
+            g.setColour (juce::Colour (0xff141414)); g.fillRect (row.withTop (row.getBottom() - 1.0f));
+        }
+        auto& tr = vs.edit().getTransport();
+        const auto lr = tr.getLoopRange();
+        const float lx0 = vs.beatToX (vs.timeToBeats (lr.getStart()), 0), lx1 = vs.beatToX (vs.timeToBeats (lr.getEnd()), 0);
+        g.setColour (tr.looping ? protheme::col::blue.withAlpha (0.55f) : juce::Colours::white.withAlpha (0.12f));
+        g.fillRect (juce::Rectangle<float> (lx0, RH - 5, lx1 - lx0, 4.0f));
+        if (vs.hasTimeSelection())
+        {
+            const float a = vs.beatToX (vs.selStart, 0), b = vs.beatToX (vs.selEnd, 0);
+            g.setColour (juce::Colour (0x1fbed7ff)); g.fillRect (juce::Rectangle<float> (a, 0, b - a, (float) getHeight()));
+        }
+        // bars | beats
+        const double first = std::floor (vs.scrollBeats), last = vs.xToBeat ((float) w, 0);
+        g.setFont (protheme::ui (10.0f, true));
+        for (double b = first; b <= last; b += 1.0)
+        {
+            const float x = std::round (vs.beatToX (b, 0));
+            const bool bar = vs.isBarStart (b);
+            if (! bar && vs.pixelsPerBeat < 6) continue;
+            g.setColour (bar ? juce::Colour (0xff9a9a9a) : juce::Colour (0xff555555));
+            g.fillRect (x, bar ? 2.0f : RH - 6, 1.0f, bar ? RH - 3 : 5.0f);
+            const int barNum = vs.barNumber (b);
+            if (bar && (vs.pixelsPerBeat * vs.beatsPerBarAt (b) > 28 || (barNum - 1) % 4 == 0)) { g.setColour (juce::Colour (0xffececec)); g.drawText (juce::String (barNum), (int) x + 3, 0, 40, (int) RH - 2, juce::Justification::centredLeft); }
+        }
+        // min:secs
+        const double secPx = vs.pixelsPerBeat * vs.edit().tempoSequence.getBpmAt (te::TimePosition()) / 60.0;
+        int step = 1; for (int s : { 1, 2, 5, 10, 15, 30, 60, 120 }) { step = s; if (s * secPx >= 46) break; }
+        const double t0 = vs.beatsToTime (vs.scrollBeats).inSeconds(), t1 = vs.beatsToTime (last).inSeconds();
+        g.setFont (protheme::mono (10.0f, false));
+        for (int s = (int) std::floor (t0 / step) * step; s <= t1; s += step)
+        {
+            const float x = std::round (vs.beatToX (vs.timeToBeats (te::TimePosition::fromSeconds (s)), 0));
+            g.setColour (juce::Colour (0xff666666)); g.fillRect (x, RH + 4, 1.0f, RH - 5);
+            g.setColour (juce::Colour (0xffc4c4c4)); g.drawText (juce::String (s / 60) + ":" + juce::String (s % 60).paddedLeft ('0', 2), (int) x + 3, (int) RH, 50, (int) RH - 1, juce::Justification::centredLeft);
+        }
+        // tempo and meter events
+        auto& ts = vs.edit().tempoSequence;
+        g.setFont (protheme::ui (10.0f, true));
+        for (int i = 0; i < ts.getNumTempos(); ++i)
+        {
+            auto* t = ts.getTempo (i);
+            const float x = vs.beatToX (t->getStartBeat().inBeats(), 0);
+            if (x < -80 || x > w) continue;
+            g.setColour (juce::Colour (0xffe05c5c)); g.fillRect (x, RH * 2 + 4, 7.0f, 7.0f);
+            g.setColour (juce::Colour (0xffd6d6d6)); g.drawText (juce::String::fromUTF8 ("\xe2\x99\xa9 ") + juce::String (t->getBpm(), t->getBpm() == std::floor (t->getBpm()) ? 0 : 2), (int) x + 10, (int) RH * 2, 80, (int) RH - 1, juce::Justification::centredLeft);
+        }
+        for (int i = 0; i < ts.getNumTimeSigs(); ++i)
+        {
+            auto* sg = ts.getTimeSig (i);
+            const float x = vs.beatToX (sg->getStartBeat().inBeats(), 0);
+            if (x < -60 || x > w) continue;
+            g.setColour (juce::Colour (0xff6fa8e6)); g.fillRect (x, RH * 3 + 4, 7.0f, 7.0f);
+            g.setColour (juce::Colour (0xffd6d6d6)); g.drawText (sg->getStringTimeSig(), (int) x + 10, (int) RH * 3, 50, (int) RH - 1, juce::Justification::centredLeft);
+        }
+        // markers
+        for (auto& m : vs.edit().getMarkerManager().getMarkers())
+        {
+            const float mx = vs.beatToX (vs.timeToBeats (m->getPosition().getStart()), 0);
+            if (mx < -160 || mx > w) continue;
+            const auto label = m->getName().isNotEmpty() && m->getName() != juce::String (m->getMarkerID()) ? m->getName() : juce::String (m->getMarkerID());
+            auto flag = juce::Rectangle<float> (mx, RH * 4 + 3, 8.0f, 10.0f);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xffffe17a), 0, flag.getY(), juce::Colour (0xffb8901c), 0, flag.getBottom(), false)); g.fillRect (flag);
+            g.setColour (juce::Colour (0xffead79a)); g.drawText (label, (int) mx + 11, (int) RH * 4, 140, (int) RH - 1, juce::Justification::centredLeft);
+        }
+        // playhead
+        const float px = std::round (vs.beatToX (vs.timeToBeats (tr.getPosition()), 0));
+        g.setColour (tr.isRecording() ? protheme::col::rec : juce::Colours::white);
+        g.fillRect (px, 0.0f, 1.0f, (float) getHeight());
+        juce::Path tri; tri.addTriangle (px - 5, 0, px + 6, 0, px + 0.5f, 6); g.fillPath (tri);
+    }
     void paint (juce::Graphics& g) override
     {
-        if (protheme::active())
-        {
-            protheme::band (g, getLocalBounds().toFloat());
-            if (vs.proWorkflow && vs.hasTimeSelection())
-            {
-                const float a = vs.beatToX (vs.selStart, 0), b = vs.beatToX (vs.selEnd, 0);
-                g.setColour (juce::Colour (0x40bed7ff)); g.fillRect (juce::Rectangle<float> (a, 0, b - a, (float) getHeight()));
-            }
-        }
-        else g.fillAll (juce::Colour (0xff1b1b1b));
+        if (protheme::active()) { proPaint (g); return; }
+        g.fillAll (juce::Colour (0xff1b1b1b));
         auto& tr = vs.edit().getTransport();
         // loop range
         const auto lr = tr.getLoopRange();
@@ -1460,7 +1636,7 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         if (e.mods.isPopupMenu()) { menu (e); return; }
-        loopDrag = e.position.y < 10 || e.mods.isShiftDown();
+        loopDrag = e.position.y < (protheme::active() ? 16 : 10) || e.mods.isShiftDown();
         startBeat = vs.snapBeat (vs.xToBeat (e.position.x, 0));
         if (! loopDrag) setPos (e);
     }
@@ -1476,7 +1652,7 @@ public:
     }
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
-        if (e.position.y < 10) { auto& tr = vs.edit().getTransport(); tr.looping = ! tr.looping.get(); repaint(); return; }
+        if (e.position.y < (protheme::active() ? 16 : 10)) { auto& tr = vs.edit().getTransport(); tr.looping = ! tr.looping.get(); repaint(); return; }
         if (auto* m = markerNear (e.position.x)) renameMarker (m);
     }
 private:
@@ -1609,20 +1785,20 @@ int ArrangeView::trackTop (te::AudioTrack& tr) { int top = -vs.scrollY; for (aut
 
 void ArrangeView::resized()
 {
-    const int sb = 12;
-    ruler->setBounds (headerW, 0, getWidth() - headerW - sb, rulerH);
-    lanes->setBounds (headerW, rulerH, getWidth() - headerW - sb, getHeight() - rulerH - sb);
+    const int sb = 12, rh = rulerHeight();
+    ruler->setBounds (headerW, 0, getWidth() - headerW - sb, rh);
+    lanes->setBounds (headerW, rh, getWidth() - headerW - sb, getHeight() - rh - sb);
     hbar.setBounds (headerW, getHeight() - sb, getWidth() - headerW - sb, sb);
-    vbar.setBounds (getWidth() - sb, rulerH, sb, getHeight() - rulerH - sb);
+    vbar.setBounds (getWidth() - sb, rh, sb, getHeight() - rh - sb);
     const int total = totalTracksHeight() + 120;
     vs.scrollY = juce::jlimit (0, std::max (0, total - lanes->getHeight()), vs.scrollY);
     vbar.setRangeLimits (0, std::max (total, lanes->getHeight())); vbar.setCurrentRange (vs.scrollY, lanes->getHeight(), juce::dontSendNotification);
-    int y = rulerH - vs.scrollY;
+    int y = rh - vs.scrollY;
     for (auto* h : headers)
     {
         const int th = h->track != nullptr ? trackHeight (*h->track) : 80;
         h->setBounds (0, y, headerW, th);
-        h->setVisible (y + th > rulerH && y < getHeight());
+        h->setVisible (y + th > rh && y < getHeight());
         y += th;
     }
     lanes->toFront (false); ruler->toFront (false);
@@ -1630,6 +1806,23 @@ void ArrangeView::resized()
 
 void ArrangeView::paint (juce::Graphics& g)
 {
+    if (protheme::active())
+    {   // corner above the track headers: the ruler names
+        g.fillAll (juce::Colour (0xff181818));
+        const int rh = rulerHeight();
+        const char* names[] { "Bars|Beats", "Min:Secs", "Tempo", "Meter", "Markers" };
+        for (int r = 0; r < 5; ++r)
+        {
+            auto row = juce::Rectangle<float> (0, r * 16.0f, (float) headerW, 16.0f);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff333333), 0, row.getY(), juce::Colour (0xff2a2a2a), 0, row.getBottom(), false)); g.fillRect (row);
+            g.setColour (juce::Colours::white.withAlpha (0.05f)); g.fillRect (row.withHeight (1.0f));
+            g.setColour (juce::Colour (0xff1d1d1d)); g.fillRect (row.withTop (row.getBottom() - 1.0f));
+            g.setColour (juce::Colour (0xffa0a0a0)); g.setFont (protheme::ui (10.0f));
+            g.drawText (names[r], row.withTrimmedRight (6).toNearestInt(), juce::Justification::centredRight);
+        }
+        g.setColour (juce::Colours::black); g.drawVerticalLine (headerW - 1, 0, (float) getHeight()); g.drawHorizontalLine (rh - 1, 0, (float) headerW);
+        return;
+    }
     g.fillAll (juce::Colour (0xff1d1d1d));
     g.setColour (juce::Colour (0xff1b1b1b)); g.fillRect (0, 0, headerW, rulerH);
     g.setColour (VegaColours::textDim); g.setFont (VegaFonts::ui (10.0f, true));
@@ -1824,6 +2017,7 @@ int ArrangeView::maxTakes (te::Track& t)
 juce::Array<te::AudioTrack*> ArrangeView::visibleTracks() const
 {
     juce::Array<te::AudioTrack*> r;
-    for (auto* t : vs.session.getTracks()) if (! vs.session.isHiddenByFolder (*t)) r.add (t);
+    for (auto* t : vs.session.getTracks())
+        if (! vs.session.isHiddenByFolder (*t) && ! (protheme::active() && (bool) t->state.getProperty ("vegaHidden", false))) r.add (t);
     return r;
 }
