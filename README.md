@@ -113,6 +113,47 @@ First run: **Options > Audio / MIDI settings** (pick ASIO / WASAPI on Windows, C
 - **Reopen:** every track header has an **INST** button that opens its instrument and an **FX** button that lists every plug-in on the track; click one to open it. In the mixer, click the instrument name or an insert slot.
 - **Window position:** plug-in windows stay on top of the DAW, so they never get lost behind it.
 
+## Pro Tools 3D theme
+
+**Options > Theme > Pro Tools 3D** switches the DAW to a Pro Tools-style layout with beveled 3D controls on a dark slate and charcoal background. It also switches on the Pro Tools way of editing. **Options > Theme > Vega** puts everything back. The choice is remembered.
+
+**Edit window toolbar**
+- **Zoom** − / + and five zoom presets.
+- **Edit modes** (F1–F4):
+  - **Shuffle**: clips butt up against each other, and trimming a clip moves the rest of the track with it.
+  - **Slip**: move and trim freely.
+  - **Spot**: click a clip with the Grabber and type its exact start in Bars|Beats|Ticks.
+  - **Grid**: snap to the grid value.
+- **Tools**: Zoomer (F5), Trimmer, Selector (F7), Grabber (F8) and Scrubber.
+  - The bar above Trimmer / Selector / Grabber is the **Smart tool** (F6): the top half of a clip selects, the bottom half moves it, the edges trim.
+- **Counter**: Bars|Beats with ticks, and timecode (30 fps). Click it to swap which is the large one.
+- **Start / End / Length** of the selected clip or time selection.
+- **Grid** and **Nudge** values. **+** and **−** nudge the selected clip, the time selection or the cursor.
+- **Transport**: return to zero, back / forward a bar, go to end, stop, play, record, loop.
+- **Mix / Edit, Transport, Clips, Plug-ins, Session, + Audio / + Inst / + Bus**.
+
+**Working in the Edit window**
+- Drag with the Selector to make a **time selection** across tracks. Loop plays it, and **Delete** clears what's inside it.
+- Stop returns the playhead to where playback started.
+- Track headers show **R** (record), **I** (input monitoring), **S** and **M**.
+- Clips are shaded in the track colour with a dark waveform and the name along the bottom.
+- The **clip list** on the right shows every clip. Click one to jump to it.
+
+**Transport window** (floating, drag it by its title bar)
+- **Pre-roll** (1 bar, 2 bars or 2 beats before the cursor), **Count off** (two bars before recording), **Click** and **Loop**.
+- Large transport keys, the main counter, tempo and meter.
+
+**Mix window** (= or Tab). Each channel strip, top to bottom:
+- **Inserts A–E**: click to open, right-click to bypass or remove, click an empty slot to add a plug-in.
+- **Sends A–E**: shows the bus and its level. Click to change the level or remove it; click an empty slot to send to a bus.
+- **I/O**: input and output.
+- **Automation**: read / write / off (for the whole session).
+- **Pan** knob, then **R I S M**.
+- The **fader** with a dB scale, and a stereo segmented meter with peak hold. Click the red light to clear it.
+- **Volume and peak readouts**, the name plate in the track colour, and a **comments** box that's saved with the project.
+
+Pro Tools keys while the theme is on: Space play/stop, R or 3 record, L loop, = Mix/Edit, Return to zero, T zoom in, Esc clear selection.
+
 ## Stage 1 features
 **Audio engine** — 32-bit floating-point processing, multi-core graph, plugin delay compensation (Tracktion Engine). ASIO (when available at build time), WASAPI and DirectSound on Windows; CoreAudio on Mac.
 

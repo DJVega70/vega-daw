@@ -68,8 +68,27 @@ struct ViewState
     te::TimePosition beatsToTime (double b) { return tempo().toTime (te::BeatPosition::fromBeats (b)); }
     float beatToX (double beat, int x0) const { return (float) (x0 + (beat - scrollBeats) * pixelsPerBeat); }
     double xToBeat (float x, int x0) const { return scrollBeats + (x - x0) / pixelsPerBeat; }
+    // ---- Pro Tools workflow (active with the "Pro Tools 3D" theme)
+    /** Shuffle: clips butt up against their neighbours and trims ripple the rest of the track.
+        Slip: free placement. Spot: clicking a clip with the Grabber asks for its exact start. Grid: snap to the grid value. */
+    enum class EditMode { shuffle, slip, spot, grid };
+    /** Smart: top half selects, bottom half grabs, clip edges trim. */
+    enum class Tool { smart, trim, select, grab, scrub, zoom };
+    bool proWorkflow = false;
+    EditMode editMode = EditMode::grid;
+    Tool tool = Tool::smart;
+    double nudgeBeats = 0.25;
+    /** Time selection made with the Selector (beats; selStart < 0 = none) */
+    double selStart = -1.0, selEnd = -1.0;
+    bool hasTimeSelection() const { return selStart >= 0.0 && selEnd > selStart; }
+    void clearTimeSelection() { selStart = selEnd = -1.0; }
+    std::function<void()> onEditModeChanged;
+    void setEditMode (EditMode m) { editMode = m; if (onEditModeChanged) onEditModeChanged(); }
+    void setTool (Tool t) { tool = t; if (onEditModeChanged) onEditModeChanged(); }
+
     double snapBeat (double b, bool bypass = false)
     {
+        if (proWorkflow && editMode != EditMode::grid) return b;   // Slip / Shuffle / Spot place freely
         if (bypass || snapMode == Snap::off) return b;
         const int d = snapDivisions();
         if (d > 0) return std::round (b * d) / d;

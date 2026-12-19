@@ -20,6 +20,17 @@ public:
             addAndMakeVisible (b);
         };
         setup (mute, "M", juce::Colour (0xffe0a030)); setup (solo, "S", juce::Colour (0xff48e1e8)); setup (arm, "R", juce::Colour (0xffe04848)); setup (input, "IN", VegaColours::accentDim);
+        setup (monBtn, "I", protheme::col::input);
+        monBtn.setTooltip ("Input monitoring: hear the input live through this track");
+        monBtn.onClick = [this]
+        {
+            const bool on = ! monitoring();
+            ensureInput();
+            for (auto* in : track->edit.getAllInputDevices())
+                if (te::isOnTargetTrack (*in, *track, 0))
+                    in->getInputDevice().setMonitorMode (on ? te::InputDevice::MonitorMode::on : te::InputDevice::MonitorMode::automatic);
+            refresh();
+        };
         mute.onClick = [this] { track->setMute (! track->isMuted (false)); refresh(); };
         solo.onClick = [this] { track->setSolo (! track->isSolo (false)); refresh(); };
         arm.onClick = [this] { toggleArm(); };
@@ -75,6 +86,15 @@ public:
     void refresh()
     {
         if (track == nullptr) return;
+        {
+            const bool pro = protheme::active(), bus = DawSession::kindOf (*track) == DawSession::TrackKind::bus;
+            if (monBtn.isVisible() != (pro && ! bus)) { monBtn.setVisible (pro && ! bus); resized(); }
+            monBtn.setToggleState (monitoring(), juce::dontSendNotification);
+            solo.setColour (juce::TextButton::buttonOnColourId, pro ? protheme::col::solo : juce::Colour (0xff48e1e8));
+            mute.setColour (juce::TextButton::buttonOnColourId, pro ? protheme::col::mute : juce::Colour (0xffe0a030));
+            arm.setColour (juce::TextButton::buttonOnColourId, pro ? protheme::col::rec : juce::Colour (0xffe04848));
+            name.setColour (juce::Label::textColourId, pro ? juce::Colour (0xfff2f2f2) : VegaColours::text);
+        }
         mute.setToggleState (track->isMuted (false), juce::dontSendNotification);
         solo.setToggleState (track->isSolo (false), juce::dontSendNotification);
         arm.setToggleState (isArmed(), juce::dontSendNotification);
@@ -93,9 +113,20 @@ public:
     void paint (juce::Graphics& g) override
     {
         const bool sel = owner.vs.selectedTrack == track->itemID;
-        // the mixer strips' charcoal panel
-        g.setGradientFill (juce::ColourGradient (VegaColours::panelLight, 0, 0, VegaColours::panel, 0, (float) getHeight(), false));
-        g.fillRect (getLocalBounds().reduced (0, 1));
+        if (protheme::active())
+        {   // beveled 3D header with a recessed name plate
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff363636), 0, 0, juce::Colour (0xff262626), (float) getWidth(), 0, false));
+            g.fillRect (getLocalBounds());
+            g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawHorizontalLine (0, 0, (float) getWidth());
+            g.setColour (juce::Colours::black); g.drawHorizontalLine (getHeight() - 1, 0, (float) getWidth());
+            protheme::inset (g, name.getBounds().toFloat().expanded (2.0f, 0.0f), juce::Colour (0xff1a1a1a));
+        }
+        else
+        {
+            // the mixer strips' charcoal panel
+            g.setGradientFill (juce::ColourGradient (VegaColours::panelLight, 0, 0, VegaColours::panel, 0, (float) getHeight(), false));
+            g.fillRect (getLocalBounds().reduced (0, 1));
+        }
         if (sel) { g.setColour (VegaColours::accent.withAlpha (0.06f)); g.fillRect (getLocalBounds().reduced (0, 1)); g.setColour (VegaColours::accent.withAlpha (0.5f)); g.drawRect (getLocalBounds().reduced (0, 1), 1); }
         auto& sess = owner.vs.session;
         const bool folder = DawSession::isFolder (*track);
@@ -155,7 +186,9 @@ public:
         if (owner.vs.session.folderOf (*track) != nullptr) top.removeFromLeft (6);
         name.setBounds (top);
         auto row = juce::Rectangle<int> (10, 42, getWidth() - 20, 22);
-        for (auto* b : { &mute, &solo, &arm, &input }) { if (! b->isVisible()) continue; b->setBounds (row.removeFromLeft (b == &input ? 34 : 26)); row.removeFromLeft (4); }
+        const std::array<juce::TextButton*, 5> order = protheme::active() ? std::array<juce::TextButton*, 5> { &arm, &monBtn, &solo, &mute, &input }
+                                                                           : std::array<juce::TextButton*, 5> { &mute, &solo, &arm, &input, &monBtn };
+        for (auto* b : order) { if (! b->isVisible()) continue; b->setBounds (row.removeFromLeft (b == &input ? 34 : 26)); row.removeFromLeft (4); }
         vol.setBounds (row.withTrimmedLeft (4));
         const int ch = owner.clipHeight (*track);
         if (ch < 70) { vol.setVisible (false); } else vol.setVisible (true);
@@ -353,7 +386,7 @@ private:
         });
     }
     ArrangeView& owner;
-    juce::Label name; juce::TextButton mute, solo, arm, input, instBtn, fxBtn, autoBtn, foldBtn, takesBtn; juce::Slider vol;
+    juce::Label name; juce::TextButton mute, solo, arm, input, monBtn, instBtn, fxBtn, autoBtn, foldBtn, takesBtn; juce::Slider vol;
     juce::ComboBox laneParamBox; juce::Array<te::AutomatableParameter*> laneParams;
     void refreshLaneParams()
     {
@@ -384,8 +417,19 @@ public:
             const int h = owner.trackHeight (*t);
             if (y + h >= 0 && y < getHeight())
             {
-                g.setColour (juce::Colour (vs.selectedTrack == t->itemID ? 0xff1f2323 : 0xff1b1b1b)); g.fillRect (0, y + 1, getWidth(), h - 2);
-                g.setColour (juce::Colour (0xff111111)); g.drawHorizontalLine (y + h - 1, 0, (float) getWidth());
+                if (protheme::active())
+                {
+                    const bool selT = vs.selectedTrack == t->itemID;
+                    g.setGradientFill (juce::ColourGradient (juce::Colour (selT ? 0xff283038 : 0xff242424), 0, (float) y, juce::Colour (selT ? 0xff1d2228 : 0xff1a1a1a), 0, (float) (y + h), false));
+                    g.fillRect (0, y, getWidth(), h);
+                    g.setColour (juce::Colours::white.withAlpha (0.05f)); g.drawHorizontalLine (y, 0, (float) getWidth());
+                    g.setColour (juce::Colour (0xff0b0b0b)); g.drawHorizontalLine (y + h - 1, 0, (float) getWidth());
+                }
+                else
+                {
+                    g.setColour (juce::Colour (vs.selectedTrack == t->itemID ? 0xff1f2323 : 0xff1b1b1b)); g.fillRect (0, y + 1, getWidth(), h - 2);
+                    g.setColour (juce::Colour (0xff111111)); g.drawHorizontalLine (y + h - 1, 0, (float) getWidth());
+                }
             }
             y += h;
         }
@@ -409,6 +453,13 @@ public:
             const auto lr = tr.getLoopRange();
             const float x0 = vs.beatToX (vs.timeToBeats (lr.getStart()), 0), x1 = vs.beatToX (vs.timeToBeats (lr.getEnd()), 0);
             g.setColour (VegaColours::accent.withAlpha (0.05f)); g.fillRect (juce::Rectangle<float> (x0, 0, x1 - x0, (float) getHeight()));
+        }
+        // Pro Tools: the Selector's time selection
+        if (vs.proWorkflow && vs.hasTimeSelection())
+        {
+            const float sx0 = vs.beatToX (vs.selStart, 0), sx1 = vs.beatToX (vs.selEnd, 0);
+            g.setColour (juce::Colour (0x33bed7ff)); g.fillRect (juce::Rectangle<float> (sx0, (float) (selTop - vs.scrollY), std::max (1.0f, sx1 - sx0), (float) (selBottom - selTop)));
+            g.setColour (juce::Colour (0xffbfd7ff)); g.fillRect (juce::Rectangle<float> (sx0, (float) (selTop - vs.scrollY), 1.0f, (float) (selBottom - selTop)));
         }
         // clips
         y = -vs.scrollY;
@@ -442,8 +493,10 @@ public:
         if (dropY >= 0) { g.setColour (VegaColours::accent); g.fillRect (0, dropY, getWidth(), 2); }
         // playhead
         const float px = vs.beatToX (vs.timeToBeats (tr.getPosition()), 0);
-        g.setColour (VegaColours::gold); g.fillRect (px - 0.5f, 0.0f, 1.5f, (float) getHeight());
+        g.setColour (protheme::active() ? (tr.isRecording() ? protheme::col::rec : juce::Colours::white) : VegaColours::gold);
+        g.fillRect (px - 0.5f, 0.0f, protheme::active() ? 1.0f : 1.5f, (float) getHeight());
     }
+    int selTop = 0, selBottom = 0;      // rows the time selection covers (content y, before scrolling)
 
     // ---------------------------------------------------------------- warp markers (elastic audio)
     /** (sourceTime, warpTime) pairs in seconds, sorted by warp time */
@@ -486,18 +539,29 @@ public:
         auto r = juce::Rectangle<float> (x0, (float) rowY + 3, std::max (2.0f, x1 - x0), (float) rowH - 6);
         const auto col = dawui::clipColour (c);
         const bool sel = vs.selectedClip == c.itemID;
-        g.setColour (col.withAlpha (0.22f).withMultipliedBrightness (c.isMuted() ? 0.4f : 1.0f)); g.fillRoundedRectangle (r, 4.0f);
-        auto title = r.removeFromTop (15.0f);
-        g.setColour (col.withAlpha (0.55f)); g.fillRoundedRectangle (title.withHeight (15.0f), 4.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.85f)); g.setFont (VegaFonts::ui (10.5f, true));
-        g.drawText (c.getName(), title.reduced (5, 0).toNearestInt(), juce::Justification::centredLeft, true);
+        const bool pro = protheme::active();
+        const auto fullR = r;
+        if (pro)
+        {   // Pro Tools: shaded body, dark waveform, name bar along the bottom
+            protheme::clipBody (g, r, col, sel, c.isMuted());
+            r = r.withTrimmedTop (2.0f).withTrimmedBottom (14.0f);
+        }
+        else
+        {
+            g.setColour (col.withAlpha (0.22f).withMultipliedBrightness (c.isMuted() ? 0.4f : 1.0f)); g.fillRoundedRectangle (r, 4.0f);
+            auto title = r.removeFromTop (15.0f);
+            g.setColour (col.withAlpha (0.55f)); g.fillRoundedRectangle (title.withHeight (15.0f), 4.0f);
+            g.setColour (juce::Colours::black.withAlpha (0.85f)); g.setFont (VegaFonts::ui (10.5f, true));
+            g.drawText (c.getName(), title.reduced (5, 0).toNearestInt(), juce::Justification::centredLeft, true);
+        }
+        const auto ink = pro ? juce::Colour (0xd80d0d0d) : col;
         g.saveState(); g.reduceClipRegion (r.toNearestInt());
         if (auto* ac = dynamic_cast<te::WaveAudioClip*> (&c))
         {
             auto& th = thumbFor (*ac);
             const auto srcStart = ac->getPosition().getOffset().inSeconds() * ac->getSpeedRatio();
             const auto srcLen = pos.getLength().inSeconds() * ac->getSpeedRatio();
-            g.setColour (col);
+            g.setColour (ink);
             if (ac->getWarpTime())
             {   // elastic audio: draw each segment between warp markers stretched to its warped length
                 auto markers = warpMarkers (*ac);
@@ -517,7 +581,7 @@ public:
                     juce::Path tri; tri.addTriangle (mx - 5, r.getY(), mx + 5, r.getY(), mx, r.getY() + 7);
                     g.fillPath (tri);
                 }
-                g.setColour (col);
+                g.setColour (ink);
             }
             else
                 th.drawChannels (g, r.toNearestInt(), { te::TimePosition::fromSeconds (srcStart), te::TimePosition::fromSeconds (srcStart + srcLen) }, juce::Decibels::decibelsToGain (ac->getGainDB()));
@@ -548,7 +612,7 @@ public:
             {
                 lo -= 2; hi += 2;
                 const float nh = std::max (1.5f, std::min (6.0f, r.getHeight() / (float) (hi - lo + 1)));
-                g.setColour (col);
+                g.setColour (ink);
                 const double clipStartBeat = vs.timeToBeats (pos.getStart()) - mc->getOffsetInBeats().inBeats();
                 for (auto* n : seq.getNotes())
                 {
@@ -567,7 +631,7 @@ public:
             {
                 const float rh = r.getHeight() / (float) rows;
                 const double startBeat = vs.timeToBeats (pos.getStart()) - sc->getOffsetInBeats().inBeats(), endBeat = vs.timeToBeats (pos.getEnd());
-                g.setColour (col);
+                g.setColour (ink);
                 for (int i = 0; startBeat + i * stepBeats < endBeat && i < 4096; ++i)
                     for (int ch = 0; ch < rows; ++ch)
                         if (pattern.getNote (ch, i % steps))
@@ -578,6 +642,14 @@ public:
             }
         }
         g.restoreState();
+        if (pro)
+        {
+            g.saveState(); g.reduceClipRegion (fullR.toNearestInt());
+            protheme::clipNameBar (g, fullR, c.getName());
+            g.restoreState();
+            protheme::clipOutline (g, fullR, sel);
+            return;
+        }
         g.setColour (sel ? juce::Colours::white : col.withAlpha (0.8f));
         g.drawRoundedRectangle (juce::Rectangle<float> (x0, (float) rowY + 3, std::max (2.0f, x1 - x0), (float) rowH - 6), 4.0f, sel ? 2.0f : 1.0f);
     }
@@ -864,8 +936,161 @@ public:
         }
         return {};
     }
+    // ---------------------------------------------------------------- Pro Tools tools
+    enum class ProAct { none, select, scrub };
+    ProAct proAct = ProAct::none; double selAnchor = 0; int selAnchorTop = 0, selAnchorBottom = 0; bool selDragged = false;
+    juce::MouseCursor proCursor (const juce::MouseEvent& e, const Hit& h)
+    {
+        using T = ViewState::Tool;
+        switch (vs.tool)
+        {
+            case T::zoom: return juce::MouseCursor::CrosshairCursor;
+            case T::scrub: return juce::MouseCursor::LeftRightResizeCursor;
+            case T::select: return juce::MouseCursor::IBeamCursor;
+            case T::grab: return h.clip != nullptr ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor;
+            case T::trim: return h.clip != nullptr ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor;
+            default: break;
+        }
+        if (h.clip == nullptr) return juce::MouseCursor::IBeamCursor;
+        if (h.zone == Drag::trimStart || h.zone == Drag::trimEnd) return juce::MouseCursor::LeftRightResizeCursor;
+        if (h.zone == Drag::fadeIn || h.zone == Drag::fadeOut) return juce::MouseCursor::CrosshairCursor;
+        return lowerHalf (e) ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::IBeamCursor;
+    }
+    bool lowerHalf (const juce::MouseEvent& e)
+    {
+        int rowTop = 0;
+        auto* t = owner.trackAtY ((int) e.position.y, &rowTop);
+        return t != nullptr && e.position.y > rowTop + owner.clipHeight (*t) * 0.5f;
+    }
+    /** Returns true when the event is fully handled; otherwise it may change the hit's zone and let the normal edit code run */
+    bool proMouseDown (const juce::MouseEvent& e, Hit& h)
+    {
+        using T = ViewState::Tool;
+        const auto tool = vs.tool;
+        if (tool == T::zoom) { owner.zoomAround (e.position.x, e.mods.isAltDown() ? 0.5 : 2.0); return true; }
+        if (tool == T::scrub)
+        {
+            proAct = ProAct::scrub;
+            vs.edit().getTransport().setUserDragging (true);
+            vs.edit().getTransport().setPosition (vs.beatsToTime (std::max (0.0, vs.xToBeat (e.position.x, 0))));
+            return true;
+        }
+        if (h.clip != nullptr)
+        {
+            const bool edge = h.zone == Drag::trimStart || h.zone == Drag::trimEnd, fade = h.zone == Drag::fadeIn || h.zone == Drag::fadeOut;
+            if (tool == T::trim)
+            {
+                const auto pos = h.clip->getPosition();
+                const float mid = (vs.beatToX (vs.timeToBeats (pos.getStart()), 0) + vs.beatToX (vs.timeToBeats (pos.getEnd()), 0)) * 0.5f;
+                h.zone = e.position.x < mid ? Drag::trimStart : Drag::trimEnd;
+                vs.clearTimeSelection();
+                return false;
+            }
+            const bool grab = tool == T::grab || (tool == T::smart && ! edge && ! fade && lowerHalf (e));
+            if (grab)
+            {
+                h.zone = Drag::move; vs.clearTimeSelection();
+                if (vs.editMode == ViewState::EditMode::spot)
+                {
+                    vs.selectClip (h.clip);
+                    if (owner.onSpotClip) owner.onSpotClip (*h.clip);
+                    return true;
+                }
+                return false;
+            }
+            if (tool == T::smart && (edge || fade)) { vs.clearTimeSelection(); return false; }
+        }
+        else if (tool == T::grab || tool == T::trim)
+        {
+            vs.selectClip (nullptr); vs.clearTimeSelection(); owner.repaint(); return true;
+        }
+        // Selector (or the top half with the Smart tool): click places the cursor, drag makes a time selection
+        int rowTop = 0;
+        auto* t = owner.trackAtY ((int) e.position.y, &rowTop);
+        proAct = ProAct::select; selDragged = false;
+        selAnchor = std::max (0.0, vs.snapBeat (vs.xToBeat (e.position.x, 0)));
+        selAnchorTop = rowTop + vs.scrollY; selAnchorBottom = selAnchorTop + (t != nullptr ? owner.trackHeight (*t) : 0);
+        vs.clearTimeSelection(); vs.selectClip (nullptr);
+        if (t != nullptr) vs.selectTrack (t);
+        auto& tr = vs.edit().getTransport();
+        if (! tr.isPlaying()) tr.setPosition (vs.beatsToTime (selAnchor));
+        owner.repaint();
+        return true;
+    }
+    void proMouseDrag (const juce::MouseEvent& e)
+    {
+        if (proAct == ProAct::scrub)
+        {
+            vs.edit().getTransport().setPosition (vs.beatsToTime (std::max (0.0, vs.xToBeat (e.position.x, 0))));
+            return;
+        }
+        if (e.getDistanceFromDragStart() > 3) selDragged = true;
+        if (! selDragged) return;
+        const double b = std::max (0.0, vs.snapBeat (vs.xToBeat (e.position.x, 0)));
+        vs.selStart = std::min (selAnchor, b); vs.selEnd = std::max (selAnchor, b);
+        int rowTop = 0;
+        if (auto* t = owner.trackAtY ((int) juce::jlimit (0.0f, (float) getHeight() - 1, e.position.y), &rowTop))
+        {
+            const int top = rowTop + vs.scrollY, bottom = top + owner.trackHeight (*t);
+            selTop = std::min (selAnchorTop, top); selBottom = std::max (selAnchorBottom, bottom);
+        }
+        else { selTop = selAnchorTop; selBottom = selAnchorBottom; }
+        owner.repaint();
+    }
+    void proMouseUp()
+    {
+        if (proAct == ProAct::scrub) vs.edit().getTransport().setUserDragging (false);
+        if (proAct == ProAct::select)
+        {
+            if (! selDragged || ! vs.hasTimeSelection()) vs.clearTimeSelection();
+            else
+            {   // like Pro Tools: Loop plays the selection, and the cursor sits at its start
+                auto& tr = vs.edit().getTransport();
+                tr.setLoopRange ({ vs.beatsToTime (vs.selStart), vs.beatsToTime (vs.selEnd) });
+                if (! tr.isPlaying()) tr.setPosition (vs.beatsToTime (vs.selStart));
+            }
+        }
+        proAct = ProAct::none;
+        owner.repaint();
+    }
+    /** Shuffle mode after a move or trim: clips butt up against each other and trims ripple the rest of the track */
+    void shuffleAfter (te::Clip& c, Drag what)
+    {
+        auto* t = dynamic_cast<te::AudioTrack*> (c.getTrack());
+        if (t == nullptr) return;
+        juce::Array<te::Clip*> others;
+        for (auto* o : t->getClips()) if (o != &c) others.add (o);
+        if (what == Drag::move)
+        {
+            for (int pass = 0; pass < others.size() + 1; ++pass)
+            {
+                bool moved = false;
+                const auto r = c.getPosition().time;
+                for (auto* o : others)
+                {
+                    const auto orr = o->getPosition().time;
+                    if (r.getStart() < orr.getEnd() && r.getEnd() > orr.getStart()) { c.setStart (orr.getEnd(), false, true); moved = true; break; }
+                }
+                if (! moved) break;
+            }
+            return;
+        }
+        if (what == Drag::trimEnd)
+        {
+            const auto delta = c.getPosition().getEnd() - origEnd;
+            for (auto* o : others) if (o->getPosition().getStart() >= origEnd - te::TimeDuration::fromSeconds (1.0e-6)) o->setStart (o->getPosition().getStart() + delta, false, true);
+        }
+        else if (what == Drag::trimStart)
+        {
+            const auto delta = c.getPosition().getStart() - origStart;
+            c.setStart (origStart, false, true);
+            for (auto* o : others) if (o->getPosition().getStart() >= origEnd - te::TimeDuration::fromSeconds (1.0e-6)) o->setStart (o->getPosition().getStart() - delta, false, true);
+        }
+    }
+
     void mouseMove (const juce::MouseEvent& e) override
     {
+        if (vs.proWorkflow) { setMouseCursor (proCursor (e, hitTest (e.position))); return; }
         const auto h = hitTest (e.position);
         setMouseCursor (h.zone == Drag::trimStart || h.zone == Drag::trimEnd ? juce::MouseCursor::LeftRightResizeCursor
                         : h.zone == Drag::fadeIn || h.zone == Drag::fadeOut ? juce::MouseCursor::CrosshairCursor
@@ -877,7 +1102,8 @@ public:
         autoParam = nullptr; autoPoint = -1; warpDragIndex = -1; takeTrack = nullptr;
         if (! e.mods.isPopupMenu() && takeMouseDown (e)) return;
         if (laneMouseDown (e)) return;
-        const auto h = hitTest (e.position);
+        auto h = hitTest (e.position);
+        if (vs.proWorkflow && ! e.mods.isPopupMenu() && proMouseDown (e, h)) return;
         if (auto* wc = dynamic_cast<te::WaveAudioClip*> (h.clip); wc != nullptr && wc->getWarpTime() && ! e.mods.isPopupMenu() && h.zone == Drag::move)
         {
             vs.selectClip (wc);
@@ -918,6 +1144,7 @@ public:
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (proAct != ProAct::none) { proMouseDrag (e); return; }
         if (takeTrack != nullptr) { takeMouseDrag (e); return; }
         if (autoParam != nullptr) { laneMouseDrag (e); return; }
         if (warpDragIndex >= 0)
@@ -998,7 +1225,14 @@ public:
         }
         owner.repaint();
     }
-    void mouseUp (const juce::MouseEvent&) override { if (takeTrack != nullptr) takeMouseUp(); drag = Drag::none; autoParam = nullptr; warpDragIndex = -1; repaint(); }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (proAct != ProAct::none) { proMouseUp(); return; }
+        if (takeTrack != nullptr) takeMouseUp();
+        if (vs.proWorkflow && vs.editMode == ViewState::EditMode::shuffle && dragged && drag != Drag::none)
+            if (auto* c = vs.getSelectedClip()) shuffleAfter (*c, drag);
+        drag = Drag::none; autoParam = nullptr; warpDragIndex = -1; repaint();
+    }
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
         { te::AudioTrack* tt = nullptr; int ti = 0; if (takeHit (e.position, tt, ti)) return; }
@@ -1157,7 +1391,16 @@ public:
     explicit Ruler (ArrangeView& o) : owner (o), vs (o.vs) {}
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xff1b1b1b));
+        if (protheme::active())
+        {
+            protheme::band (g, getLocalBounds().toFloat());
+            if (vs.proWorkflow && vs.hasTimeSelection())
+            {
+                const float a = vs.beatToX (vs.selStart, 0), b = vs.beatToX (vs.selEnd, 0);
+                g.setColour (juce::Colour (0x40bed7ff)); g.fillRect (juce::Rectangle<float> (a, 0, b - a, (float) getHeight()));
+            }
+        }
+        else g.fillAll (juce::Colour (0xff1b1b1b));
         auto& tr = vs.edit().getTransport();
         // loop range
         const auto lr = tr.getLoopRange();
@@ -1428,12 +1671,87 @@ void ArrangeView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWh
     resized(); repaint();
 }
 
+void ArrangeView::zoomAround (float x, double factor)
+{
+    const double anchor = vs.xToBeat (x, 0);
+    vs.pixelsPerBeat = juce::jlimit (2.0, 400.0, vs.pixelsPerBeat * factor);
+    vs.scrollBeats = std::max (0.0, anchor - x / vs.pixelsPerBeat);
+    resized(); repaint();
+}
+void ArrangeView::zoomBy (double factor) { zoomAround (lanes != nullptr ? lanes->getWidth() * 0.5f : 300.0f, factor); }
+void ArrangeView::setZoom (double ppb) { zoomBy (ppb / vs.pixelsPerBeat); }
+
+/** Nudge the selected clip (or the time selection) by the nudge value */
+void ArrangeView::nudge (int dir)
+{
+    const double d = dir * vs.nudgeBeats;
+    if (auto* c = vs.getSelectedClip())
+    {
+        vs.edit().getUndoManager().beginNewTransaction ("Nudge");
+        const double b = std::max (0.0, vs.timeToBeats (c->getPosition().getStart()) + d);
+        c->setStart (vs.beatsToTime (b), false, true);
+    }
+    else if (vs.hasTimeSelection())
+    {
+        const double len = vs.selEnd - vs.selStart;
+        vs.selStart = std::max (0.0, vs.selStart + d); vs.selEnd = vs.selStart + len;
+    }
+    else
+        vs.edit().getTransport().setPosition (vs.beatsToTime (std::max (0.0, vs.timeToBeats (vs.edit().getTransport().getPosition()) + d)));
+    repaint();
+}
+
 bool ArrangeView::keyPressed (const juce::KeyPress& k)
 {
+    if (vs.proWorkflow)
+    {
+        const auto c = k.getTextCharacter();
+        if (c == '+' || k.getKeyCode() == juce::KeyPress::numberPadAdd) { nudge (1); return true; }
+        if (c == '-' || k.getKeyCode() == juce::KeyPress::numberPadSubtract) { nudge (-1); return true; }
+        if (k == juce::KeyPress::escapeKey) { vs.clearTimeSelection(); vs.selectClip (nullptr); repaint(); return true; }
+        if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && vs.getSelectedClip() == nullptr && vs.hasTimeSelection())
+        {   // delete what's inside the time selection on the selected tracks
+            clearSelectionContents(); return true;
+        }
+    }
     if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) { deleteSelectedClip(); return true; }
     if (k == juce::KeyPress ('d', juce::ModifierKeys::commandModifier, 0)) { duplicateSelectedClip(); return true; }
     if (k == juce::KeyPress ('e', juce::ModifierKeys::commandModifier, 0)) { splitSelectedAtPlayhead(); return true; }
     return false;
+}
+
+void ArrangeView::clearSelectionContents()
+{
+    if (! vs.hasTimeSelection()) return;
+    auto& um = vs.edit().getUndoManager(); um.beginNewTransaction ("Clear selection");
+    const auto t0 = vs.beatsToTime (vs.selStart), t1 = vs.beatsToTime (vs.selEnd);
+    juce::Array<te::AudioTrack*> targets;
+    if (lanes != nullptr)
+        for (auto* t : visibleTracks()) { const int top = trackTop (*t) + vs.scrollY; if (top + trackHeight (*t) > lanes->selTop && top < lanes->selBottom) targets.add (t); }
+    for (auto* t : targets)
+    {
+        juce::Array<te::Clip*> clips; for (auto* c : t->getClips()) clips.add (c);
+        for (auto* c : clips)
+        {
+            const auto r = c->getPosition().time;
+            if (r.getEnd() <= t0 || r.getStart() >= t1) continue;
+            if (r.getStart() >= t0 && r.getEnd() <= t1) { c->removeFromParent(); continue; }
+            // cut out the middle / trim an end
+            if (r.getStart() < t0 && r.getEnd() > t1)
+            {
+                vs.session.splitClip (*c, t1);
+                c->setLength (t0 - r.getStart(), false);
+            }
+            else if (r.getStart() < t0) c->setLength (t0 - r.getStart(), false);
+            else
+            {
+                const auto delta = t1 - r.getStart();
+                c->setStart (t1, false, false); c->setOffset (c->getPosition().getOffset() + delta); c->setLength (r.getEnd() - t1, false);
+            }
+        }
+    }
+    vs.selectClip (nullptr);
+    repaint();
 }
 
 void ArrangeView::deleteSelectedClip()

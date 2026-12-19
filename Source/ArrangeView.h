@@ -1,5 +1,5 @@
 #pragma once
-#include "DawUI.h"
+#include "ProTheme.h"
 
 /** Timeline: ruler, track headers and clip lanes */
 class ArrangeView : public juce::Component, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget, private juce::Timer, private juce::ValueTree::Listener, private juce::ScrollBar::Listener
@@ -21,6 +21,12 @@ public:
     void deleteSelectedClip();
     void duplicateSelectedClip();
     void splitSelectedAtPlayhead();
+    void zoomAround (float xInLanes, double factor);
+    void zoomBy (double factor);
+    void setZoom (double pixelsPerBeat);
+    void nudge (int direction);
+    void clearSelectionContents();                     // Pro Tools: Delete with a time selection
+    std::function<void (te::Clip&)> onSpotClip;        // Spot mode: ask for an exact start
     static constexpr int headerW = 236, rulerH = 30;
     class Lanes; class Ruler; class TrackHeader;
 private:

@@ -3,6 +3,7 @@
 #include "PluginWindow.h"
 #include "ArrangeView.h"
 #include "MixerView.h"
+#include "ProMixer.h"
 #include "PianoRoll.h"
 #include "Controllers.h"
 #include "PluginBrowser.h"
@@ -182,17 +183,44 @@ public:
         pianoRoll.onDetach = [this] { setPianoFloating (! pianoFloat); };
         mixer.onDetach = [this] { setMixerFloating (! mixerFloat); };
         juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp != nullptr) sp->loadUi(); });
-        session.onBeforeEditChange = [this] { engine.getExternalControllerManager().detachFromEdit (&session.edit()); arrange.clearAll(); mixer.clearAll(); };
-        session.onEditChanged = [this] { arrange.editChanged(); mixer.rebuild(); launcher.editChanged(); hub.editChanged(); apc.editChanged(); transport.refreshFromEdit(); setupInputs(); showPianoRoll (false); updateTitle(); };
+        session.onBeforeEditChange = [this] { engine.getExternalControllerManager().detachFromEdit (&session.edit()); arrange.clearAll(); mixer.clearAll(); proMixer.clearAll(); vs.clearTimeSelection(); };
+        session.onEditChanged = [this] { arrange.editChanged(); mixer.rebuild(); launcher.editChanged(); hub.editChanged(); apc.editChanged(); transport.refreshFromEdit(); proTw.refreshFromEdit(); setupInputs(); showPianoRoll (false); updateTitle(); };
         divider.onDrag = [this] (int dy) { pianoH = juce::jlimit (160, getHeight() - 240, pianoH - dy); resized(); };
+        // ---- Pro Tools 3D theme components (hidden until the theme is chosen)
+        addChildComponent (proBar); addChildComponent (clipList); addChildComponent (proMixer); addChildComponent (proTw);
+        proBar.onZoom = [this] (double f) { arrange.zoomBy (f); };
+        proBar.onSetZoom = [this] (double ppb) { arrange.setZoom (ppb); };
+        proBar.onToggleMix = [this] { showMixer (! mixerShown()); };
+        proBar.onToggleTransport = [this] { setTransportWindowShown (! proTw.isVisible()); };
+        proBar.onToggleClips = [this] { clipsShown = ! clipsShown; resized(); };
+        proBar.onToggleBrowser = [this] { showBrowser (! browser.isVisible()); };
+        proBar.onToggleSession = [this] { showSession (! launcher.isVisible()); };
+        proBar.mixShown = [this] { return mixerShown(); };
+        proBar.transportShown = [this] { return proTw.isVisible(); };
+        proBar.clipsShown = [this] { return clipsShown; };
+        proBar.browserShown = [this] { return browser.isVisible(); };
+        proBar.sessionShown = [this] { return launcher.isVisible(); };
+        proTw.onClosed = [this] { proTwShown = false; };
+        clipList.onClipChosen = [this] (te::Clip& c)
+        {
+            if (mixerShown()) showMixer (false);
+            vs.selectClip (&c); vs.clearTimeSelection();
+            auto& tr = session.edit().getTransport();
+            if (! tr.isPlaying()) tr.setPosition (c.getPosition().getStart());
+            const double b = vs.timeToBeats (c.getPosition().getStart());
+            if (b < vs.scrollBeats || b > vs.scrollBeats + arrange.getWidth() / vs.pixelsPerBeat * 0.8) vs.scrollBeats = std::max (0.0, b - 2.0);
+            arrange.repaint();
+        };
+        vs.onEditModeChanged = [this] { proBar.repaint(); arrange.repaint(); };
+        arrange.onSpotClip = [this] (te::Clip& c) { spotClip (c); };
         setupInputs();
-        transport.refreshFromEdit();
+        transport.refreshFromEdit(); proTw.refreshFromEdit();
         setWantsKeyboardFocus (true);
         setSize (1500, 900);
         startTimerHz (2);
         juce::Timer::callAfterDelay (900, [sp = juce::Component::SafePointer<MainComponent> (this)] { if (sp != nullptr) sp->offerRecovery(); });
     }
-    ~MainComponent() override { saveUi(); mixerWin.reset(); pianoWin.reset(); engine.getExternalControllerManager().detachFromEdit (&session.edit()); menuBar.setModel (nullptr); mixer.clearAll(); setLookAndFeel (nullptr); juce::LookAndFeel::setDefaultLookAndFeel (nullptr); }
+    ~MainComponent() override { saveUi(); mixerWin.reset(); pianoWin.reset(); engine.getExternalControllerManager().detachFromEdit (&session.edit()); menuBar.setModel (nullptr); mixer.clearAll(); proMixer.clearAll(); setLookAndFeel (nullptr); juce::LookAndFeel::setDefaultLookAndFeel (nullptr); }
 
     DawSession& getSession() { return session; }
     std::function<void (juce::String)> onTitle;
@@ -201,6 +229,16 @@ public:
     {
         g.fillAll (VegaColours::background);
         auto top = getLocalBounds().removeFromTop (34).toFloat();
+        if (proOn)
+        {
+            protheme::band (g, top, true);
+            g.setColour (protheme::col::ink); g.setFont (VegaFonts::ui (14.0f, true));
+            g.drawText ("Vega Productions", top.withTrimmedLeft (12).toNearestInt(), juce::Justification::centredLeft);
+            g.setColour (protheme::col::dim); g.setFont (VegaFonts::ui (10.0f, true));
+            g.drawText (juce::String (mixerShown() ? "Mix" : "Edit") + ":  " + (session.getProjectFile() == juce::File() ? juce::String ("Untitled") : session.getProjectFile().getFileNameWithoutExtension()),
+                        top.withTrimmedLeft (620).toNearestInt(), juce::Justification::centredLeft);
+            return;
+        }
         g.setColour (juce::Colour (0xff222222)); g.fillRect (top);
         g.setColour (VegaColours::text); g.setFont (VegaFonts::ui (15.0f, true));
         g.drawText ("Vega Productions", top.withTrimmedLeft (12).toNearestInt(), juce::Justification::centredLeft);
@@ -212,20 +250,57 @@ public:
     {
         auto r = getLocalBounds();
         auto top = r.removeFromTop (34);
-        menuBar.setBounds (top.withTrimmedLeft (240).withWidth (360).reduced (0, 5));
-        transport.setBounds (r.removeFromTop (52));
+        menuBar.setBounds (top.withTrimmedLeft (proOn ? 160 : 240).withWidth (360).reduced (0, 5));
+        if (proOn) proBar.setBounds (r.removeFromTop (66)); else transport.setBounds (r.removeFromTop (52));
         if (! pianoFloat && pianoRoll.isVisible())
         {
             pianoRoll.setBounds (r.removeFromBottom (pianoH));
             divider.setBounds (r.removeFromBottom (6));
         }
         if (browser.isVisible()) browser.setBounds (r.removeFromLeft (browserW));
+        clipList.setVisible (proOn && clipsShown && arrange.isVisible());
+        if (clipList.isVisible()) clipList.setBounds (r.removeFromRight (210));
         arrange.setBounds (r); launcher.setBounds (r); if (! mixerFloat) mixer.setBounds (r);
+        proMixer.setBounds (r);
+        if (proTw.isVisible())
+        {   // keep the floating Transport window on screen; it starts at the bottom right
+            if (! proTw.moved) proTw.setTopLeftPosition (getWidth() - proTw.getWidth() - 24, getHeight() - proTw.getHeight() - 24);
+            else proTw.setTopLeftPosition (juce::jlimit (0, std::max (0, getWidth() - 60), proTw.getX()), juce::jlimit (0, std::max (0, getHeight() - 24), proTw.getY()));
+            proTw.toFront (false);
+        }
     }
     bool keyPressed (const juce::KeyPress& k) override
     {
         auto& tr = session.edit().getTransport();
         const auto cmd = juce::ModifierKeys::commandModifier;
+        if (proOn)
+        {   // Pro Tools keys
+            const bool plain = ! k.getModifiers().isAnyModifierKeyDown();
+            if (k == juce::KeyPress::spaceKey) { protransport::play (vs); return true; }
+            if (plain && (k.getKeyCode() == 'R' || k.getTextCharacter() == '3' || k.getKeyCode() == juce::KeyPress::numberPad3)) { protransport::record (vs); return true; }
+            if (plain && k.getKeyCode() == 'L') { protransport::toggleLoop (vs); return true; }
+            if (k.getTextCharacter() == '=' && plain) { showMixer (! mixerShown()); return true; }
+            if (k == juce::KeyPress::returnKey && plain) { protransport::returnToZero (vs); return true; }
+            if (k.getTextCharacter() == '+' || k.getKeyCode() == juce::KeyPress::numberPadAdd) { arrange.nudge (1); return true; }
+            if ((k.getTextCharacter() == '-' && plain) || k.getKeyCode() == juce::KeyPress::numberPadSubtract) { arrange.nudge (-1); return true; }
+            if (plain && k.getKeyCode() == 'T') { arrange.zoomBy (1.5); return true; }
+            using EM = ViewState::EditMode; using TL = ViewState::Tool;
+            const int fk = k.getKeyCode();
+            if (fk == juce::KeyPress::F1Key) { vs.setEditMode (EM::shuffle); return true; }
+            if (fk == juce::KeyPress::F2Key) { vs.setEditMode (EM::slip); return true; }
+            if (fk == juce::KeyPress::F3Key) { vs.setEditMode (EM::spot); return true; }
+            if (fk == juce::KeyPress::F4Key) { vs.setEditMode (EM::grid); return true; }
+            if (fk == juce::KeyPress::F5Key) { vs.setTool (TL::zoom); return true; }
+            if (fk == juce::KeyPress::F6Key) { vs.setTool (TL::smart); return true; }
+            if (fk == juce::KeyPress::F7Key) { vs.setTool (TL::select); return true; }
+            if (fk == juce::KeyPress::F8Key) { vs.setTool (TL::grab); return true; }
+            if (k == juce::KeyPress::escapeKey) { vs.clearTimeSelection(); arrange.repaint(); return true; }
+            if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && arrange.isVisible())
+            {
+                if (vs.getSelectedClip() != nullptr) arrange.deleteSelectedClip(); else arrange.clearSelectionContents();
+                return true;
+            }
+        }
         if (k == juce::KeyPress::spaceKey) { if (tr.isPlaying()) tr.stop (false, false); else tr.play (false); return true; }
         if (k.getKeyCode() == 'R' && k.getModifiers().isAnyModifierKeyDown() == false) { if (tr.isRecording()) tr.stop (true, false); else tr.record (false); return true; }
         if (k.getKeyCode() == 'L' && ! k.getModifiers().isAnyModifierKeyDown()) { tr.looping = ! tr.looping.get(); return true; }
@@ -278,6 +353,11 @@ public:
             m.addItem (136, "Float the mixer in its own window", true, mixerFloat);
             m.addItem (137, "Float the piano roll in its own window", true, pianoFloat);
             m.addItem (36, "Show plug-in browser   B", true, browser.isVisible());
+            if (proOn)
+            {
+                m.addItem (62, "Show Transport window", true, proTw.isVisible());
+                m.addItem (63, "Show clip list", true, clipsShown);
+            }
             m.addItem (39, "Routing matrix...");
             m.addSeparator();
             m.addItem (37, "Open instrument of selected track", vs.getSelectedTrack() != nullptr);
@@ -292,6 +372,11 @@ public:
             m.addItem (49, juce::String ("Akai APC Key 25 mk2...") + (apc.isConnected() ? "   - connected" : ""));
             m.addItem (42, "Metronome", true, session.edit().clickTrackEnabled.get());
             m.addItem (43, "Follow playhead", true, vs.followPlayhead);
+            m.addSeparator();
+            juce::PopupMenu theme;
+            theme.addItem (60, "Vega (console look)", true, ! proOn);
+            theme.addItem (61, "Pro Tools 3D (edit / mix windows, Pro Tools workflow)", true, proOn);
+            m.addSubMenu ("Theme", theme);
         }
         else
         {
@@ -366,6 +451,10 @@ public:
                 break;
             }
             case 42: session.edit().clickTrackEnabled = ! session.edit().clickTrackEnabled.get(); break;
+            case 60: applyTheme (false); break;
+            case 61: applyTheme (true); break;
+            case 62: setTransportWindowShown (! proTw.isVisible()); break;
+            case 63: clipsShown = ! clipsShown; resized(); break;
             case 43: vs.followPlayhead = ! vs.followPlayhead; break;
             case 50: juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::NoIcon, "Shortcuts",
                         "Space  play / stop\nR  record (with LOOP on, every pass becomes a take)\nL  loop on/off\nM  add a marker\nHome  go to start\nTab  arrange / mixer\nShift+Tab  clip launcher\nB  plug-in browser\nCtrl+Shift+E  export\nCtrl+Z / Ctrl+Shift+Z  undo / redo\nCtrl+S  save\nCtrl+E  split clip at playhead\nCtrl+D  duplicate clip\nDel  delete clip\n\n"
@@ -438,10 +527,76 @@ private:
             transport.setViewLabel (false, launcher.isVisible());
             return;
         }
+        if (proOn)
+        {   // the Pro Tools Mix window takes the console's place
+            mixer.setVisible (false); proMixer.setVisible (m); launcher.setVisible (false); arrange.setVisible (! m);
+            if (m) proMixer.rebuild();
+            resized(); repaint();
+            return;
+        }
+        proMixer.setVisible (false);
         mixer.setVisible (m); launcher.setVisible (false); arrange.setVisible (! m); transport.setViewLabel (m, false); if (m) mixer.rebuild();
     }
-    void showSession (bool on) { launcher.setVisible (on); if (! mixerFloat) mixer.setVisible (false); arrange.setVisible (! on); transport.setViewLabel (false, on); if (on) launcher.grabKeyboardFocus(); }
-    bool mixerShown() const { return mixerFloat ? (mixerWin != nullptr && mixerWin->isVisible()) : mixer.isVisible(); }
+    void showSession (bool on) { launcher.setVisible (on); if (! mixerFloat) mixer.setVisible (false); proMixer.setVisible (false); arrange.setVisible (! on); transport.setViewLabel (false, on); if (on) launcher.grabKeyboardFocus(); resized(); }
+    bool mixerShown() const
+    {
+        if (proOn && ! mixerFloat) return proMixer.isVisible();
+        return mixerFloat ? (mixerWin != nullptr && mixerWin->isVisible()) : mixer.isVisible();
+    }
+
+    // ---------------------------------------------------------------- Pro Tools 3D theme
+    void applyTheme (bool pro, bool saveNow = true)
+    {
+        const bool wasMix = mixerShown();
+        proOn = pro;
+        protheme::active() = pro; vs.proWorkflow = pro;
+        if (! pro) vs.clearTimeSelection();
+        else proBar.syncGrid();
+        auto& laf = pro ? (juce::LookAndFeel&) plnf : (juce::LookAndFeel&) lnf;
+        setLookAndFeel (&laf); juce::LookAndFeel::setDefaultLookAndFeel (&laf);
+        transport.setVisible (! pro); proBar.setVisible (pro);
+        proTw.setVisible (pro && proTwShown);
+        if (! mixerFloat)
+        {
+            if (pro) { proMixer.setVisible (wasMix); mixer.setVisible (false); if (wasMix) proMixer.rebuild(); }
+            else { proMixer.setVisible (false); mixer.setVisible (wasMix); if (wasMix) mixer.rebuild(); }
+        }
+        arrange.rebuildHeaders();
+        resized(); repaint();
+        for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+            if (auto* w = juce::TopLevelWindow::getTopLevelWindow (i)) { w->sendLookAndFeelChange(); w->repaint(); }
+        if (saveNow) saveUi();
+    }
+    void setTransportWindowShown (bool show)
+    {
+        proTwShown = show;
+        proTw.setVisible (proOn && show);
+        if (show) { proTw.refreshFromEdit(); resized(); proTw.toFront (false); }
+    }
+    /** Spot mode: type the clip's exact start (Bars|Beats|Ticks) */
+    void spotClip (te::Clip& c)
+    {
+        auto* w = new juce::AlertWindow ("Spot dialog", "Clip: " + c.getName(), juce::MessageBoxIconType::NoIcon);
+        w->addTextEditor ("start", protransport::barsBeatsShort (vs, vs.timeToBeats (c.getPosition().getStart())), "Start (Bars|Beats|Ticks)");
+        w->addTextEditor ("len", protransport::lengthText (vs, vs.timeToBeats (c.getPosition().getStart()), vs.timeToBeats (c.getPosition().getEnd())), "Duration");
+        w->getTextEditor ("len")->setReadOnly (true);
+        w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey)); w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, id = c.itemID] (int res)
+        {
+            if (res != 1) return;
+            auto* clip = vs.getSelectedClip();
+            if (clip == nullptr || clip->itemID != id) return;
+            auto parts = juce::StringArray::fromTokens (w->getTextEditorContents ("start"), "|:. ", {});
+            parts.removeEmptyStrings();
+            if (parts.isEmpty()) return;
+            const int bar = std::max (1, parts[0].getIntValue()), beat = std::max (1, parts.size() > 1 ? parts[1].getIntValue() : 1), ticks = parts.size() > 2 ? parts[2].getIntValue() : 0;
+            const auto barStart = vs.tempo().toTime (tracktion::tempo::BarsAndBeats { bar - 1, {} });
+            const double startBeat = vs.timeToBeats (barStart) + (beat - 1) + ticks / 960.0;
+            session.edit().getUndoManager().beginNewTransaction ("Spot clip");
+            clip->setStart (vs.beatsToTime (startBeat), false, true);
+            arrange.repaint();
+        }), true);
+    }
     bool pianoShown() const { return pianoFloat ? (pianoWin != nullptr && pianoWin->isVisible()) : pianoRoll.isVisible(); }
 
     // ---------------------------------------------------------------- floating mixer / piano roll (like FL Studio)
@@ -482,6 +637,8 @@ private:
         juce::XmlElement x ("VegaWindows");
         x.setAttribute ("mixerFloat", mixerFloat); x.setAttribute ("pianoFloat", pianoFloat);
         x.setAttribute ("mixerBounds", mixerWinBounds.toString()); x.setAttribute ("pianoBounds", pianoWinBounds.toString());
+        x.setAttribute ("theme", proOn ? "protools3d" : "vega");
+        x.setAttribute ("proTransport", proTwShown); x.setAttribute ("proClips", clipsShown);
         uiFile().getParentDirectory().createDirectory();
         x.writeTo (uiFile());
     }
@@ -493,6 +650,8 @@ private:
             pianoWinBounds = juce::Rectangle<int>::fromString (x->getStringAttribute ("pianoBounds"));
             if (x->getBoolAttribute ("pianoFloat")) setPianoFloating (true, false);
             if (x->getBoolAttribute ("mixerFloat")) setMixerFloating (true, false);
+            proTwShown = x->getBoolAttribute ("proTransport", true); clipsShown = x->getBoolAttribute ("proClips", true);
+            if (x->getStringAttribute ("theme") == "protools3d") applyTheme (true, false);
         }
     }
     void setMixerFloating (bool f, bool showNow = true)
@@ -1065,6 +1224,11 @@ private:
     DawSession session; te::SelectionManager selection { engine }; ViewState vs; ControllerHub hub; ApcHub apc;
     juce::MenuBarComponent menuBar;
     TransportBar transport; ArrangeView arrange; MixerView mixer; SessionView launcher; PianoRoll pianoRoll; PluginBrowser browser; Divider divider;
+    // ---- Pro Tools 3D theme
+    ProLookAndFeel plnf;
+    ProToolbar proBar { vs }; ProTransportWindow proTw { vs }; ProClipList clipList { vs }; ProMixer proMixer { vs };
+    bool proOn = false, clipsShown = true, proTwShown = true;
+    juce::Rectangle<int> proTwPos;
     int browserW = 250;
     int pianoH = 320;
     std::unique_ptr<juce::FileChooser> chooser;
