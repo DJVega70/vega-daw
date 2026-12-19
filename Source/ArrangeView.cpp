@@ -454,13 +454,6 @@ public:
             const float x0 = vs.beatToX (vs.timeToBeats (lr.getStart()), 0), x1 = vs.beatToX (vs.timeToBeats (lr.getEnd()), 0);
             g.setColour (VegaColours::accent.withAlpha (0.05f)); g.fillRect (juce::Rectangle<float> (x0, 0, x1 - x0, (float) getHeight()));
         }
-        // Pro Tools: the Selector's time selection
-        if (vs.proWorkflow && vs.hasTimeSelection())
-        {
-            const float sx0 = vs.beatToX (vs.selStart, 0), sx1 = vs.beatToX (vs.selEnd, 0);
-            g.setColour (juce::Colour (0x33bed7ff)); g.fillRect (juce::Rectangle<float> (sx0, (float) (selTop - vs.scrollY), std::max (1.0f, sx1 - sx0), (float) (selBottom - selTop)));
-            g.setColour (juce::Colour (0xffbfd7ff)); g.fillRect (juce::Rectangle<float> (sx0, (float) (selTop - vs.scrollY), 1.0f, (float) (selBottom - selTop)));
-        }
         // clips
         y = -vs.scrollY;
         for (auto* t : owner.visibleTracks())
@@ -474,6 +467,13 @@ public:
                 if (lh > 0) drawLane (g, *t, y + ch + tk, lh);
             }
             y += h;
+        }
+        // Pro Tools: the Selector's time selection
+        if (vs.proWorkflow && vs.hasTimeSelection())
+        {
+            const float sx0 = vs.beatToX (vs.selStart, 0), sx1 = vs.beatToX (vs.selEnd, 0);
+            g.setColour (juce::Colour (0x33bed7ff)); g.fillRect (juce::Rectangle<float> (sx0, (float) (selTop - vs.scrollY), std::max (1.0f, sx1 - sx0), (float) (selBottom - selTop)));
+            g.setColour (juce::Colour (0xffbfd7ff)); g.fillRect (juce::Rectangle<float> (sx0, (float) (selTop - vs.scrollY), 1.0f, (float) (selBottom - selTop)));
         }
         // recording preview
         if (tr.isRecording())

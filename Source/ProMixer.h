@@ -262,7 +262,9 @@ private:
                 mon.setToggleState (monitoring(), juce::dontSendNotification);
                 solo.setToggleState (track->isSolo (false), juce::dontSendNotification);
                 mute.setToggleState (track->isMuted (false), juce::dontSendNotification);
-                implicitMute = ! track->isSolo (false) && ! track->isMuted (false) && std::any_of (vs.session.getTracks().begin(), vs.session.getTracks().end(), [] (auto* x) { return x->isSolo (false); });
+                bool anySolo = false;
+                for (auto* x : vs.session.getTracks()) if (x->isSolo (false)) anySolo = true;
+                implicitMute = anySolo && ! track->isSolo (false) && ! track->isMuted (false);
                 const auto in = currentInput();
                 if (input.text != in) { input.text = in; input.repaint(); }
                 if (! comments.hasKeyboardFocus (true) && comments.getText() != track->state.getProperty ("vegaComment").toString())
@@ -344,7 +346,7 @@ private:
             for (auto* b : { &rec, &mon, &solo, &mute }) { b->setBounds (x, y, bw, 20); x += bw + 2; }
             y += 28;
             const int bottom = getHeight() - 8;
-            const int commentsH = isMaster() ? 0 : 38, nameH = 24, roH = 18;
+            const int commentsH = 38, nameH = 24, roH = 18;          // the master keeps the space so every fader lines up
             int faderBottom = bottom - commentsH - nameH - roH - 10;
             readouts = { pad, faderBottom + 4, iw, roH };
             namePlate = { 0, readouts.getBottom() + 4, w, nameH };

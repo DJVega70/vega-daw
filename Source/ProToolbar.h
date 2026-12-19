@@ -292,7 +292,7 @@ public:
         g.drawText (bbtMain ? "Timecode" : "Bars|Beats", labels.toNearestInt(), juce::Justification::centredLeft);
         const auto bbt = protransport::barsBeats (vs, pos), tc = protransport::timecode (pos);
         auto mainR = c.removeFromLeft (c.getWidth() * 0.6f);
-        protheme::lcdText (g, bbtMain ? bbt : tc, mainR, bbtMain ? 24.0f : 20.0f);
+        protheme::lcdText (g, bbtMain ? bbt : tc, mainR.withTrimmedRight (6), bbtMain ? 21.0f : 18.0f);
         protheme::lcdText (g, bbtMain ? tc : bbt.removeCharacters (" "), c, 13.0f, juce::Justification::centredLeft, juce::Colour (0xffa9c9bb));
         // start / end / length
         protheme::lcd (g, selBox.toFloat());
@@ -330,7 +330,7 @@ public:
         smart.setBounds (x + tw, 7, tw * 3 - 2, 9);
         for (int i = 0; i < toolBtns.size(); ++i) toolBtns[i]->setBounds (x + i * tw, ty, tw - 2, h - ty - 8);
         x += tw * toolBtns.size(); sep();
-        counter = { x, 6, 250, h - 12 }; x += 254; sep();
+        counter = { x, 6, 300, h - 12 }; x += 304; sep();
         selBox = { x, 6, 118, h - 12 }; x += 122; sep();
         gridLabel = { x, 9, 40, 18 }; nudgeLabel = { x, 34, 40, 18 };
         grid.setBounds (x + 40, 9, 92, 20); nudge.setBounds (x + 40, 34, 92, 20);
