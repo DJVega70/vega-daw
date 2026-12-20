@@ -50,6 +50,22 @@ VegaDJEQPlugin* DawSession::djEq (te::AudioTrack& t, bool create)
     t.pluginList.insertPlugin (p, index, nullptr);
     return dynamic_cast<VegaDJEQPlugin*> (p.get());
 }
+// Tracktion switches on every output bus of a plug-in when it loads one. Multi-out drum machines
+// (Vega Drums, Battery, ...) then send each pad to its own aux output, and the track only plays the
+// main pair -- so you hear nothing. VP-20 has no multi-out routing, so keep just the main output.
+static void mainOutputOnly (te::Plugin* p)
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (p);
+    if (ext == nullptr) return;
+    auto* pi = ext->getAudioPluginInstance();
+    if (pi == nullptr || pi->getBusCount (false) < 2) return;
+    auto layout = pi->getBusesLayout();
+    bool changed = false;
+    for (int i = 1; i < layout.outputBuses.size(); ++i)
+        if (! layout.outputBuses.getReference (i).isDisabled()) { layout.outputBuses.getReference (i) = juce::AudioChannelSet::disabled(); changed = true; }
+    if (changed && pi->checkBusesLayoutSupported (layout)) ext->setBusesLayout (layout);
+}
+
 DawSession::~DawSession()
 {
     if (editPtr) editPtr->getTransport().stop (false, true);
@@ -65,6 +81,8 @@ void DawSession::attachEdit (std::unique_ptr<te::Edit> e)
     for (auto* t : te::getAudioTracks (*editPtr)) djEq (*t);    // older projects get the DJ section too
     masterStrip();
     masterTape();
+    for (auto* t : te::getAudioTracks (*editPtr))          // projects saved before the multi-out fix
+        for (auto* p : t->pluginList.getPlugins()) mainOutputOnly (p);
     for (auto* t : te::getAudioTracks (*editPtr))          // elastic clips play in real time (the proxy setting isn't saved)
         for (auto* c : t->getClips())
             if (auto* ac = dynamic_cast<te::WaveAudioClip*> (c); ac != nullptr && ac->getWarpTime()) ac->setUsesProxy (false);
@@ -265,6 +283,7 @@ te::Plugin::Ptr DawSession::addPlugin (te::AudioTrack& t, const juce::String& ty
             if (dynamic_cast<te::VolumeAndPanPlugin*> (t.pluginList[i]) != nullptr || dynamic_cast<VegaDJEQPlugin*> (t.pluginList[i]) != nullptr) { index = i; break; }
     }
     t.pluginList.insertPlugin (p, index, nullptr);
+    mainOutputOnly (p.get());
     return p;
 }
 
